@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowLeft, CheckCircle2, Copy, History, ListChecks, Loader2, MoreHorizontal, Pencil, Power, Send, ShieldCheck, Upload, Users } from "lucide-react";
+import { ArrowLeft, CheckCircle2, LayoutGrid, Workflow, Copy, History, ListChecks, Loader2, MoreHorizontal, Pencil, Power, Send, ShieldCheck, Upload, Users } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Process } from "@/types";
 import { PageHeader } from "@/components/common/page-header";
@@ -26,6 +26,8 @@ import { formatDate, formatRange, monthBuckets } from "@/lib/utils/dates";
 import { assignmentEmployees, describeAssignmentTarget } from "./helpers";
 import { AppliedForTab } from "./process-applied-for";
 import { LifecycleTab } from "./process-lifecycle";
+import { ProcessDetailsView } from "./process-details-view";
+import { cn } from "@/lib/utils";
 import { ProcessTimelineTab } from "./process-timeline";
 import { useUrlFilters } from "@/hooks/use-url-filters";
 import type { Assignment, ComplianceTask } from "@/types";
@@ -117,10 +119,10 @@ function Detail({ process: p }: { process: Process }) {
     { id: "status", header: "Status", cell: (t) => <TaskStatusBadge status={getEffectiveStatus(t, today)} /> },
   ];
 
-  // The governance lifecycle is the page. Secondary views open from the "More" menu.
+  // Process Details (tiles + grid) is the default; a toggle switches to the governance lifecycle. Other views open from "More".
   const SECONDARY = { manage: "Tracked items", applied: "Applied for & assignments", compliance: "Task compliance", timeline: "Timeline & audit" } as const;
   type View = keyof typeof SECONDARY;
-  const view: View | "lifecycle" = values.tab && values.tab in SECONDARY ? (values.tab as View) : "lifecycle";
+  const view: View | "lifecycle" | "details" = values.tab && values.tab in SECONDARY ? (values.tab as View) : values.tab === "lifecycle" ? "lifecycle" : "details";
 
   return (
     <div className={view === "manage" ? "grid-page" : "dashboard-canvas space-y-4"}>
@@ -190,20 +192,45 @@ function Detail({ process: p }: { process: Process }) {
         }
       />
 
-      {view !== "lifecycle" ? (
+      {view === "details" || view === "lifecycle" ? (
+        <div role="tablist" aria-label="Process view" className="inline-flex rounded-full bg-white p-1 shadow-sm dark:bg-card">
+          {(
+            [
+              ["details", "Process Details", LayoutGrid],
+              ["lifecycle", "Update Process Lifecycle", Workflow],
+            ] as const
+          ).map(([k, text, Icon]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={view === k}
+              onClick={() => set({ tab: k === "details" ? null : "lifecycle" })}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] font-semibold transition-colors",
+                view === k ? "bg-slate-900 text-white shadow dark:bg-primary dark:text-primary-foreground" : "text-slate-600 hover:text-slate-900 dark:text-muted-foreground dark:hover:text-foreground",
+              )}
+            >
+              <Icon className="size-4" /> {text}
+            </button>
+          ))}
+        </div>
+      ) : (
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => set({ tab: null })}>
-            <ArrowLeft /> Governance Lifecycle
+            <ArrowLeft /> Process Details
           </Button>
           <h2 className="text-sm font-semibold">{SECONDARY[view]}</h2>
         </div>
-      ) : null}
+      )}
+
+      {view === "details" ? <ProcessDetailsView process={p} onManage={() => set({ tab: "manage" })} /> : null}
 
       {view === "lifecycle" ? <LifecycleTab process={p} /> : null}
 
       {view === "manage" ? (
         <div className="data-grid-host">
-          <ManageTab process={p} onOpenMeetings={() => set({ tab: null })} />
+          <ManageTab process={p} onOpenMeetings={() => set({ tab: "lifecycle" })} />
         </div>
       ) : null}
 
