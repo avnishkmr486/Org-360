@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, ExternalLink, Loader2, Paperclip, Plus, Save, ShieldAlert, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, ClipboardCheck, ExternalLink, HeartPulse, Loader2, Paperclip, PlayCircle, Plus, Save, ShieldAlert, Trash2, Workflow, Wrench } from "lucide-react";
+import { DashboardTile } from "@/components/dashboard/dashboard-tile";
 import type { ExecutionStatus, Process, ProcessActionStatus, ReviewAssessment, ReviewCadence, RiskLevel, RiskStatus } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -119,23 +120,35 @@ export function LifecycleTab({ process: p }: { process: Process }) {
   const [stage, setStage] = useState<StageKey>(() => currentStage(stages).key);
   const done = stages.filter((s) => s.state === "done").length;
   const sel = stages.find((s) => s.key === stage)!;
+  const now = currentStage(stages);
+
+  // Summary dashboard numbers.
+  const openRisks = (p.risks ?? []).filter((r) => r.status !== "closed");
+  const highRisks = openRisks.filter((r) => r.severity === "high").length;
+  const openActions = (p.actions ?? []).filter((a) => a.status !== "done");
+  const overdueActions = openActions.filter((a) => a.eta && a.eta < today).length;
+  const lastUpdate = [...(p.executionUpdates ?? [])].sort((a, b) => b.periodDate.localeCompare(a.periodDate))[0];
+  const lastRev = [...(p.reviews ?? [])].sort((a, b) => b.reviewDate.localeCompare(a.reviewDate))[0];
+  const healthTone = gov.health === "healthy" ? "success" : gov.health === "needs_attention" ? "warning" : gov.health === "critical" ? "danger" : "neutral";
+  const go = (k: StageKey) => () => setStage(k);
 
   return (
     <div className="space-y-4">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-4">
+        <DashboardTile label="Health Score" value={gov.score ?? "—"} icon={HeartPulse} tone={healthTone} hint={GOV_HEALTH_META[gov.health].label} onClick={go("monitoring")} />
+        <DashboardTile label="Lifecycle Progress" value={`${done}/7`} icon={Workflow} tone="info" hint={`At: ${now.title}`} onClick={go(now.key)} />
+        <DashboardTile label="Last Execution" value={lastUpdate ? formatDate(lastUpdate.periodDate, "dd MMM") : "—"} icon={PlayCircle} tone="teal" hint={lastUpdate ? EXEC_META[lastUpdate.status].label : "no update logged"} onClick={go("execution")} />
+        <DashboardTile label="Open Risks" value={openRisks.length} icon={ShieldAlert} tone={highRisks ? "danger" : "neutral"} hint={highRisks ? `${highRisks} high severity` : "none high"} onClick={go("monitoring")} />
+        <DashboardTile label="Corrective Actions" value={openActions.length} icon={Wrench} tone={overdueActions ? "danger" : "warning"} hint={overdueActions ? `${overdueActions} overdue` : "open"} onClick={go("corrective")} />
+        <DashboardTile label="Last Review" value={lastRev ? formatDate(lastRev.reviewDate, "dd MMM") : "Never"} icon={ClipboardCheck} tone="neutral" hint={`${p.reviewCadence ?? "monthly"} cadence`} onClick={go("review")} />
+      </div>
+
       <section className="card-elevated p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-semibold">IT Process Governance Lifecycle</h3>
-            <p className="text-xs text-muted-foreground">
-              {done} of 7 stages complete · currently at <b>{currentStage(stages).title}</b>
-            </p>
-          </div>
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-muted-foreground">Health score</span>
-            <ToneBadge tone={GOV_HEALTH_META[gov.health].tone}>
-              {gov.score ?? "—"} · {GOV_HEALTH_META[gov.health].label}
-            </ToneBadge>
-          </div>
+        <div className="mb-3">
+          <h3 className="text-sm font-semibold">IT Process Governance Lifecycle</h3>
+          <p className="text-xs text-muted-foreground">
+            {done} of 7 stages complete · currently at <b>{now.title}</b> · click a stage to work on it
+          </p>
         </div>
         <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
           {stages.map((s) => (

@@ -182,7 +182,7 @@ export function ManageTab({ process: p, onOpenMeetings }: { process: Process; on
         <p className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground xl:block" title="Edit status, KPIs and notes right in the grid. Click a row for health, score and history.">
           Owner {L.empName(p.ownerId)} · Meeting {p.meetingDate ? formatDate(p.meetingDate, "dd MMM") : "—"} · Follow-up {p.followUpDate ? formatDate(p.followUpDate, "dd MMM") : "—"} ·{" "}
           <button className="text-primary hover:underline" onClick={onOpenMeetings}>
-            Notes &amp; agenda
+            Governance lifecycle
           </button>
         </p>
         <div className="ml-auto flex items-center gap-2">

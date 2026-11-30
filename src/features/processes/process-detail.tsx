@@ -4,28 +4,10 @@ import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import {
-  AlarmClock,
-  CheckCircle2,
-  ClipboardCheck,
-  Clock,
-  Copy,
-  ExternalLink,
-  FileText,
-  HeartPulse,
-  Loader2,
-  Paperclip,
-  Pencil,
-  Power,
-  Send,
-  ShieldCheck,
-  Upload,
-  Users,
-  CalendarClock,
-} from "lucide-react";
+import { ArrowLeft, CheckCircle2, Copy, History, ListChecks, Loader2, MoreHorizontal, Pencil, Power, Send, ShieldCheck, Upload, Users } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Process } from "@/types";
 import { PageHeader } from "@/components/common/page-header";
-import { KpiCard } from "@/components/common/kpi-card";
 import { PriorityBadge, ProcessStatusBadge, RecordStatusBadge, TaskStatusBadge, ToneBadge } from "@/components/common/badges";
 import { ComplianceBar } from "@/components/common/compliance-indicator";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
@@ -36,19 +18,13 @@ import { ComplianceTrendChart, GroupComplianceColumns } from "@/components/chart
 import { DataTable, type Column } from "@/components/tables/data-table";
 import { Button } from "@/components/ui/button";
 import { ManageTab } from "./process-workspace";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCurrentUser, useDatabase, useGlobalDateRange, useLookups, useToday } from "@/hooks/use-data";
 import { computeStats, filterTasks, getEffectiveStatus, getTier, groupStats } from "@/lib/calculations/compliance";
 import { attachSop, cloneProcess, setProcessStatus } from "@/lib/repositories";
 import { FREQUENCY_LABELS, ASSIGNMENT_LEVEL_LABELS } from "@/lib/constants";
-import { formatBytes, formatPercent } from "@/lib/utils/format";
-import { daysBetween, formatDate, formatRange, monthBuckets } from "@/lib/utils/dates";
+import { formatDate, formatRange, monthBuckets } from "@/lib/utils/dates";
 import { assignmentEmployees, describeAssignmentTarget } from "./helpers";
-import { computeAllProcessHealth, HEALTH_META } from "@/lib/calculations/process-health";
-import { describeScope, resolveScopeEmployees, SCOPE_LEVEL_LABELS } from "@/lib/services/process-scope";
-import { HealthBadge } from "./health-badge";
 import { AppliedForTab } from "./process-applied-for";
-import { GovernanceTab } from "./process-governance";
 import { LifecycleTab } from "./process-lifecycle";
 import { ProcessTimelineTab } from "./process-timeline";
 import { useUrlFilters } from "@/hooks/use-url-filters";
@@ -99,9 +75,6 @@ function Detail({ process: p }: { process: Process }) {
   }, [tasks, L, today, threshold]);
   const overdue = useMemo(() => tasks.filter((t) => getEffectiveStatus(t, today) === "overdue").sort((a, b) => (a.dueDate < b.dueDate ? -1 : 1)), [tasks, today]);
   const assignments = db.assignments.filter((a) => a.processId === p.id);
-  const health = useMemo(() => computeAllProcessHealth([p], db.tasks.filter((t) => t.processId === p.id), today).get(p.id)!, [p, db.tasks, today]);
-  const scopeCount = useMemo(() => resolveScopeEmployees(p.scope, db, p).length, [p, db]);
-  const followUpIn = p.followUpDate ? daysBetween(today, p.followUpDate) : null;
 
   const onClone = async () => {
     try {
@@ -144,10 +117,13 @@ function Detail({ process: p }: { process: Process }) {
     { id: "status", header: "Status", cell: (t) => <TaskStatusBadge status={getEffectiveStatus(t, today)} /> },
   ];
 
-  const tab = values.tab || "manage";
+  // The governance lifecycle is the page. Secondary views open from the "More" menu.
+  const SECONDARY = { manage: "Tracked items", applied: "Applied for & assignments", compliance: "Task compliance", timeline: "Timeline & audit" } as const;
+  type View = keyof typeof SECONDARY;
+  const view: View | "lifecycle" = values.tab && values.tab in SECONDARY ? (values.tab as View) : "lifecycle";
 
   return (
-    <div className="grid-page">
+    <div className={view === "manage" ? "grid-page" : "dashboard-canvas space-y-4"}>
       <PageHeader
         breadcrumbs={[{ label: "Process Management", href: "/processes" }, { label: p.id }]}
         title={p.name}
@@ -155,9 +131,7 @@ function Detail({ process: p }: { process: Process }) {
           <div className="flex flex-wrap items-center gap-1.5">
             <ToneBadge tone="neutral" className="font-mono">{p.id}</ToneBadge>
             <ProcessStatusBadge status={p.status} />
-            <HealthBadge result={health} />
             <PriorityBadge priority={p.priority} />
-            <ToneBadge tone="info">v{p.version}</ToneBadge>
           </div>
         }
         description={p.description}
@@ -166,15 +140,6 @@ function Detail({ process: p }: { process: Process }) {
             {canManage ? (
               <>
                 <input ref={fileRef} type="file" className="sr-only" accept=".pdf,.doc,.docx,.ppt,.pptx,.txt,.md" onChange={(e) => e.target.files?.[0] && onSop(e.target.files[0])} />
-                <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()} disabled={uploading}>
-                  {uploading ? <Loader2 className="animate-spin" /> : <Upload />} Upload SOP
-                </Button>
-                <Button variant="outline" size="sm" onClick={onClone}>
-                  <Copy /> Clone
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => setConfirm(true)}>
-                  <Power /> {p.status === "inactive" ? "Activate" : "Deactivate"}
-                </Button>
                 <Button variant="outline" size="sm" asChild>
                   <Link href={`/processes/${p.id}/edit`}>
                     <Pencil /> Edit
@@ -189,217 +154,83 @@ function Detail({ process: p }: { process: Process }) {
                 </Link>
               </Button>
             ) : null}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" aria-label="More">
+                  {uploading ? <Loader2 className="animate-spin" /> : <MoreHorizontal />} More
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel className="text-xs text-muted-foreground">Views</DropdownMenuLabel>
+                {(Object.keys(SECONDARY) as View[]).map((k) => (
+                  <DropdownMenuItem key={k} onSelect={() => set({ tab: k })}>
+                    {k === "manage" ? <ListChecks /> : k === "applied" ? <Users /> : k === "compliance" ? <ShieldCheck /> : <History />}
+                    {SECONDARY[k]}
+                    {k === "applied" ? <span className="ml-auto text-xs text-muted-foreground">{assignments.length}</span> : null}
+                  </DropdownMenuItem>
+                ))}
+                {canManage ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel className="text-xs text-muted-foreground">Actions</DropdownMenuLabel>
+                    <DropdownMenuItem onSelect={() => fileRef.current?.click()}>
+                      <Upload /> Upload SOP
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={onClone}>
+                      <Copy /> Clone process
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => setConfirm(true)} className={p.status === "inactive" ? undefined : "text-danger focus:text-danger"}>
+                      <Power /> {p.status === "inactive" ? "Activate" : "Deactivate"}
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </>
         }
       />
 
-      <div className="kpi-strip">
-        <KpiCard
-          label="Health"
-          value={<span className={health.health === "healthy" ? "text-success" : health.health === "at_risk" ? "text-warning" : health.health === "critical" ? "text-danger" : "text-muted-foreground"}>{HEALTH_META[health.health].label}</span>}
-          icon={HeartPulse}
-          tone={HEALTH_META[health.health].tone}
-          hint={health.compliance === null ? "last 90 days" : `${health.compliance.toFixed(1)}% vs ${p.complianceThreshold}% target`}
-        />
-        <KpiCard label="Compliance" value={formatPercent(stats.compliance)} icon={ShieldCheck} tone="info" hint={formatRange(range)} href={`/compliance?process=${p.id}`} />
-        <KpiCard label="Applied to" value={scopeCount} icon={Users} tone="teal" hint={`employees · ${SCOPE_LEVEL_LABELS[p.scope.level].toLowerCase()}`} />
-        <KpiCard label="Overdue tasks" value={stats.overdue} icon={AlarmClock} tone="danger" hint={formatRange(range)} href={`/compliance?process=${p.id}&status=overdue`} />
-        <KpiCard
-          label="Next follow-up"
-          value={p.followUpDate ? formatDate(p.followUpDate, "dd MMM") : "—"}
-          icon={CalendarClock}
-          tone={followUpIn !== null && followUpIn < 0 ? "danger" : "warning"}
-          hint={followUpIn === null ? "not scheduled" : followUpIn < 0 ? `overdue by ${-followUpIn}d` : followUpIn === 0 ? "today" : `in ${followUpIn} days`}
-        />
-      </div>
+      {view !== "lifecycle" ? (
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => set({ tab: null })}>
+            <ArrowLeft /> Governance Lifecycle
+          </Button>
+          <h2 className="text-sm font-semibold">{SECONDARY[view]}</h2>
+        </div>
+      ) : null}
 
-      <Tabs value={tab} onValueChange={(t) => set({ tab: t === "manage" ? null : t })} className="data-grid-host">
-        <TabsList className="shrink-0 flex-wrap">
-          <TabsTrigger value="manage">Manage &amp; Track</TabsTrigger>
-          <TabsTrigger value="lifecycle">Governance Lifecycle</TabsTrigger>
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="applied">Applied For</TabsTrigger>
-          <TabsTrigger value="governance">Meetings, Notes &amp; Follow-up</TabsTrigger>
-          <TabsTrigger value="steps">Steps ({p.steps.length})</TabsTrigger>
-          <TabsTrigger value="assignments">Assignments ({assignments.length})</TabsTrigger>
-          <TabsTrigger value="compliance">Compliance</TabsTrigger>
-          <TabsTrigger value="timeline">Timeline &amp; Audit</TabsTrigger>
-        </TabsList>
+      {view === "lifecycle" ? <LifecycleTab process={p} /> : null}
 
-        <TabsContent value="manage" className="data-grid-host">
-          <ManageTab process={p} onOpenMeetings={() => set({ tab: "governance" })} />
-        </TabsContent>
+      {view === "manage" ? (
+        <div className="data-grid-host">
+          <ManageTab process={p} onOpenMeetings={() => set({ tab: null })} />
+        </div>
+      ) : null}
 
-        <TabsContent value="lifecycle" className="pane-scroll">
-          <LifecycleTab process={p} />
-        </TabsContent>
-
-        <TabsContent value="overview" className="pane-scroll">
-          <div className="grid gap-4 lg:grid-cols-3">
-            <div className="space-y-4 lg:col-span-2">
-              <section className="card-elevated p-5">
-                <h3 className="mb-4 text-sm font-semibold">Process definition</h3>
-                <dl className="grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2">
-                  <Item label="Process ID" value={<span className="font-mono">{p.id} <span className="font-sans text-xs font-normal text-muted-foreground">· auto-generated</span></span>} />
-                  <Item label="Version" value={`v${p.version} · updated ${formatDate(p.updatedAt)}`} />
-                  <Item label="Category" value={L.categoryName(p.categoryId)} />
-                  <Item label="Owning department" value={p.departmentId ? <Link className="hover:underline" href={`/departments/${p.departmentId}`}>{L.deptName(p.departmentId)}</Link> : "Organization-wide"} />
-                  <Item label="Frequency" value={`${FREQUENCY_LABELS[p.frequency]}${p.frequency === "custom" && p.customIntervalDays ? ` · every ${p.customIntervalDays} days` : ""}`} />
-                  <Item label="Start date" value={formatDate(p.effectiveDate)} />
-                  <Item label="End date" value={p.expiryDate ? formatDate(p.expiryDate) : "No end date"} />
-                  <Item label="Compliance threshold" value={`${p.complianceThreshold}%`} />
-                  <Item label="Risk level" value={<ToneBadge tone={p.riskLevel === "high" ? "danger" : p.riskLevel === "medium" ? "warning" : "success"}>{p.riskLevel[0].toUpperCase() + p.riskLevel.slice(1)}</ToneBadge>} />
-                  <Item label="SLA per occurrence" value={p.slaDays === null ? "Not defined" : `${p.slaDays} day${p.slaDays === 1 ? "" : "s"}`} />
-                  <Item label="Rules" value={`${p.isMandatory ? "Mandatory" : "Optional"} · ${p.requiresApproval ? "Approval required" : "No approval"}`} />
-                  <Item label="Success metric" value={p.successMetric || "—"} />
-                  <Item label="Objective" value={p.objective} className="sm:col-span-2" />
-                  <Item label="Description" value={p.description} className="sm:col-span-2" />
-                </dl>
-                <div className="mt-5 grid gap-4 border-t pt-4 sm:grid-cols-2">
-                  <Chips label="Applicable teams (filter)" items={p.applicableTeamIds.map(L.teamName)} />
-                  <Chips label="Applicable bands (filter)" items={p.applicableBandIds.map((b) => `${L.bandCode(b)} · ${L.bandName(b)}`)} />
-                </div>
-                {p.tags.length ? (
-                  <div className="mt-4 border-t pt-4">
-                    <div className="mb-1.5 text-xs text-muted-foreground">Tags</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {p.tags.map((t) => (
-                        <span key={t} className="rounded-full border bg-muted px-2 py-0.5 text-[11px]">#{t}</span>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </section>
-
-              <section className="card-elevated p-5">
-                <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">Process applied for</h3>
-                  <Button variant="ghost" size="sm" onClick={() => set({ tab: "applied" })}>
-                    {canManage ? "Change" : "View coverage"}
-                  </Button>
-                </div>
-                <p className="text-sm">{describeScope(p.scope, db, 5)}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{scopeCount} active employees covered.</p>
-              </section>
-            </div>
-
-            <div className="space-y-4">
-              <section className="card-elevated p-5">
-                <h3 className="mb-3 text-sm font-semibold">Accountability</h3>
-                <div className="space-y-3">
-                  <Role label="Process owner" id={p.ownerId} />
-                  <Role label="Responsible person" id={p.responsibleId} />
-                  <Role label="Reviewer" id={p.reviewerId} />
-                  <Role label="Escalation contact" id={p.escalationContactId} />
-                </div>
-                {p.stakeholderIds.length ? (
-                  <div className="mt-4 border-t pt-3">
-                    <div className="mb-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">Stakeholders</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {p.stakeholderIds.map((id) => (
-                        <Link key={id} href={`/employees/${id}`} className="rounded-full border bg-muted px-2 py-0.5 text-[11px] hover:bg-accent">
-                          {L.empName(id)}
-                        </Link>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-              </section>
-              <section className="card-elevated p-5">
-                <h3 className="mb-3 text-sm font-semibold">SOP &amp; references</h3>
-                {p.sopAttachment ? (
-                  <div className="flex items-center gap-3 rounded-lg border bg-muted/30 px-3 py-2.5">
-                    <FileText className="size-5 text-danger" />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium">{p.sopAttachment.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {formatBytes(p.sopAttachment.size)} · {formatDate(p.sopAttachment.uploadedAt)} · {p.sopAttachment.uploadedBy}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">No SOP attached.{canManage ? " Use Upload SOP to add one." : ""}</p>
-                )}
-                {p.references.length ? (
-                  <ul className="mt-3 space-y-1.5">
-                    {p.references.map((r) => (
-                      <li key={r.id}>
-                        <a href={r.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline">
-                          <ExternalLink className="size-3.5" /> {r.title}
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                ) : null}
-              </section>
-              {p.remarks ? (
-                <section className="card-elevated p-5">
-                  <h3 className="mb-2 text-sm font-semibold">Remarks</h3>
-                  <p className="text-sm text-muted-foreground">{p.remarks}</p>
-                </section>
-              ) : null}
-            </div>
-          </div>
-        </TabsContent>
-
-        <TabsContent value="applied" className="pane-scroll">
+      {view === "applied" ? (
+        <div className="space-y-4">
           <AppliedForTab process={p} />
-        </TabsContent>
+          <section className="space-y-2">
+            <h3 className="text-sm font-semibold">Assignments ({assignments.length})</h3>
+            <DataTable
+              columns={asgCols}
+              rows={assignments}
+              getRowId={(a) => a.id}
+              onRowClick={() => router.push(`/processes?tab=assignments&process=${p.id}`)}
+              empty={
+                <EmptyState
+                  title="Not assigned yet"
+                  description="Assign this process to an organization, department, team, band or individual employees."
+                  action={can("assignments.manage") && p.status !== "inactive" ? <Button size="sm" asChild><Link href={`/processes?tab=assignments&new=1&process=${p.id}`}><Send /> Assign process</Link></Button> : undefined}
+                />
+              }
+            />
+          </section>
+        </div>
+      ) : null}
 
-        <TabsContent value="governance" className="pane-scroll">
-          <GovernanceTab process={p} />
-        </TabsContent>
-
-        <TabsContent value="steps" className="pane-scroll">
-          <ol className="space-y-3">
-            {p.steps.map((s, i) => (
-              <li key={s.id} className="card-elevated flex gap-4 p-4">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground">{i + 1}</span>
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold">{s.name}</span>
-                    <ToneBadge tone={s.mandatory ? "info" : "neutral"}>{s.mandatory ? "Mandatory" : "Optional"}</ToneBadge>
-                    {s.evidenceRequired ? (
-                      <ToneBadge tone="teal" icon={<Paperclip className="size-3" />}>
-                        Evidence required
-                      </ToneBadge>
-                    ) : null}
-                    {s.approvalRequired ? (
-                      <ToneBadge tone="warning" icon={<ClipboardCheck className="size-3" />}>
-                        Approval required
-                      </ToneBadge>
-                    ) : null}
-                  </div>
-                  {s.description ? <p className="text-sm text-muted-foreground">{s.description}</p> : null}
-                  {s.instructions && s.instructions !== s.description ? <p className="rounded-md bg-muted/50 px-3 py-2 text-xs">{s.instructions}</p> : null}
-                  <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="size-3.5" /> {s.expectedMinutes} min
-                    </span>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </TabsContent>
-
-        <TabsContent value="assignments" className="pane-scroll">
-          <DataTable
-            columns={asgCols}
-            rows={assignments}
-            getRowId={(a) => a.id}
-            onRowClick={() => router.push(`/processes?tab=assignments&process=${p.id}`)}
-            empty={
-              <EmptyState
-                title="Not assigned yet"
-                description="Assign this process to an organization, department, team, band or individual employees."
-                action={can("assignments.manage") && p.status !== "inactive" ? <Button size="sm" asChild><Link href={`/processes?tab=assignments&new=1&process=${p.id}`}><Send /> Assign process</Link></Button> : undefined}
-              />
-            }
-          />
-        </TabsContent>
-
-        <TabsContent value="compliance" className="pane-scroll space-y-4">
+      {view === "compliance" ? (
+        <div className="space-y-4">
           <div className="grid gap-4 lg:grid-cols-2">
             <ChartCard title="Monthly compliance trend" description={`${p.name} · last 6 months`}>
               <ComplianceTrendChart data={trend} threshold={p.complianceThreshold} showParticipation={false} />
@@ -418,7 +249,7 @@ function Detail({ process: p }: { process: Process }) {
             <DataTable columns={overdueCols} rows={overdue} getRowId={(t) => t.id} onRowClick={(t) => router.push(`/compliance/${encodeURIComponent(t.id)}`)} dense empty={<EmptyState icon={<CheckCircle2 className="size-5" />} title="No overdue tasks" description="Everyone is on track for this process in the selected period." />} />
           </div>
           <div className="card-elevated p-4">
-            <div className="mb-2 text-sm font-semibold">Status breakdown</div>
+            <div className="mb-2 text-sm font-semibold">Status breakdown · {formatRange(range)}</div>
             <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
               {[
                 ["Assigned", stats.totalAssigned],
@@ -426,7 +257,7 @@ function Detail({ process: p }: { process: Process }) {
                 ["Pending", stats.pending],
                 ["Awaiting review", stats.awaitingReview],
                 ["Rejected", stats.rejected],
-                ["Excluded", stats.excluded],
+                ["Overdue", stats.overdue],
               ].map(([l, v]) => (
                 <div key={l as string} className="rounded-lg bg-muted/40 px-3 py-2">
                   <div className="text-xs text-muted-foreground">{l}</div>
@@ -436,12 +267,10 @@ function Detail({ process: p }: { process: Process }) {
             </div>
             <ComplianceBar value={stats.compliance} className="mt-3" size="md" />
           </div>
-        </TabsContent>
+        </div>
+      ) : null}
 
-        <TabsContent value="timeline" className="pane-scroll">
-          <ProcessTimelineTab process={p} />
-        </TabsContent>
-      </Tabs>
+      {view === "timeline" ? <ProcessTimelineTab process={p} /> : null}
 
       <ConfirmDialog
         open={confirm}
@@ -463,39 +292,3 @@ function Detail({ process: p }: { process: Process }) {
   );
 }
 
-function Item({ label, value, className }: { label: string; value: React.ReactNode; className?: string }) {
-  return (
-    <div className={className}>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 font-medium">{value}</dd>
-    </div>
-  );
-}
-
-function Chips({ label, items }: { label: string; items: string[] }) {
-  return (
-    <div>
-      <div className="mb-1.5 text-xs text-muted-foreground">{label}</div>
-      <div className="flex flex-wrap gap-1">
-        {items.length ? items.map((i) => <span key={i} className="rounded-md border bg-muted px-1.5 py-0.5 text-[11px]">{i}</span>) : <span className="text-xs font-medium">All</span>}
-      </div>
-    </div>
-  );
-}
-
-function Role({ label, id }: { label: string; id: string | null }) {
-  const L = useLookups();
-  const e = id ? L.employees.get(id) : undefined;
-  return (
-    <div>
-      <div className="mb-1 text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
-      {e ? (
-        <Link href={`/employees/${e.id}`} className="block rounded-md hover:bg-muted/50">
-          <PersonCell name={`${e.firstName} ${e.lastName}`} sub={L.deptName(e.departmentId)} />
-        </Link>
-      ) : (
-        <span className="text-sm text-muted-foreground">Not assigned</span>
-      )}
-    </div>
-  );
-}
