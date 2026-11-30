@@ -63,7 +63,7 @@ export function ExecutiveDashboard() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="dashboard-canvas space-y-4">
       <PageHeader
         breadcrumbs={[{ label: "Executive Dashboard" }]}
         title="Executive Dashboard"

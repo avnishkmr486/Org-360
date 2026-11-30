@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlarmClock, CalendarClock, CheckCircle2, ClipboardList, ListChecks, UserRound, Workflow } from "lucide-react";
 import { PageHeader } from "@/components/common/page-header";
-import { KpiCard } from "@/components/common/kpi-card";
+import { DashboardTileGroups } from "./dashboard-tile";
 import { EmptyState } from "@/components/common/states";
 import { ComplianceRing } from "@/components/common/compliance-indicator";
 import { FrequencyText } from "@/features/dashboards/frequency-text";
@@ -104,7 +104,7 @@ export function EmployeeDashboard() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="dashboard-canvas space-y-4">
       <PageHeader
         breadcrumbs={[{ label: "Dashboards", href: "/" }, { label: "My Dashboard" }]}
         title={me ? `Welcome back, ${employee.firstName}` : `Previewing: ${name}`}
@@ -129,13 +129,18 @@ export function EmployeeDashboard() {
             Rated <span className="font-medium" style={{ color: TIER_META[tier].color }}>{TIER_META[tier].label}</span> · {stats.completedDue}/{stats.due} due tasks completed
           </div>
         </div>
-        <div className="kpi-strip lg:col-span-3">
-          <KpiCard label="Today's Tasks" value={todays.length} icon={CalendarClock} tone="info" hint={`${todays.filter((t) => t.status === "completed").length} done`} />
-          <KpiCard label="Pending" value={pending.length} icon={ClipboardList} tone="warning" hint="due within 14 days" />
-          <KpiCard label="Overdue" value={overdue.length} icon={AlarmClock} tone="danger" hint="needs action" />
-          <KpiCard label="Completed" value={stats.completed} icon={CheckCircle2} tone="success" hint="in period" />
-          <KpiCard label="On-time Rate" value={formatPercent(stats.onTimeRate)} icon={ListChecks} tone="teal" hint="of completed" />
-          <KpiCard label="Assigned Processes" value={myProcesses.length} icon={Workflow} tone="neutral" hint="active" />
+        <div className="lg:col-span-3">
+          <DashboardTileGroups
+            label="My KPIs"
+            tiles={[
+              { key: "pending", label: "Pending", value: pending.length, icon: ClipboardList, tone: "warning", hint: "due within 14 days" },
+              { key: "overdue", label: "Overdue", value: overdue.length, icon: AlarmClock, tone: "danger", hint: "needs action" },
+              { key: "today", label: "Today's Tasks", value: todays.length, icon: CalendarClock, tone: "info", hint: `${todays.filter((t) => t.status === "completed").length} done` },
+              { key: "completed", label: "Completed", value: stats.completed, icon: CheckCircle2, tone: "success", hint: "in period" },
+              { key: "ontime", label: "On-time Rate", value: formatPercent(stats.onTimeRate), icon: ListChecks, tone: "teal", hint: "of completed" },
+              { key: "processes", label: "Assigned Processes", value: myProcesses.length, icon: Workflow, tone: "neutral", hint: "active" },
+            ]}
+          />
         </div>
       </div>
 

@@ -77,7 +77,7 @@ export function DepartmentDashboard() {
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="dashboard-canvas space-y-4">
       <PageHeader
         breadcrumbs={[{ label: "Dashboards", href: "/" }, { label: "Department Dashboard" }]}
         title={`${dept.name} Dashboard`}
