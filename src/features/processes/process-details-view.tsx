@@ -179,8 +179,9 @@ export function ProcessDetailsView({ process: p, onManage }: { process: Process;
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <DashboardTileGroups
+        layout="row"
         label={`${label} KPIs`}
         tiles={[
           { key: "blocked", label: `Blocked ${label}s`, value: n((i) => i.status === "blocked"), icon: Ban, tone: "danger", hint: "need unblocking", onClick: pick("blocked") },
@@ -194,8 +195,9 @@ export function ProcessDetailsView({ process: p, onManage }: { process: Process;
         ]}
       />
 
-      <section className="rounded-2xl bg-white shadow-[0_1px_3px_rgba(30,41,90,0.08)] dark:bg-card">
-        <header className="flex flex-wrap items-start justify-between gap-3 px-5 pt-4">
+      {/* The detail grid fills ~70% of the screen height and scrolls inside, with a sticky header row. */}
+      <section className="flex h-[70vh] min-h-[420px] flex-col overflow-hidden rounded-2xl bg-white shadow-[0_1px_3px_rgba(30,41,90,0.08)] dark:bg-card">
+        <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 px-5 pb-3 pt-4">
           <div>
             <h3 className="text-[17px] font-bold tracking-tight">{label} details</h3>
             <p className="mt-0.5 text-xs text-orange-700/80 dark:text-orange-300/80">
@@ -219,7 +221,7 @@ export function ProcessDetailsView({ process: p, onManage }: { process: Process;
         </header>
 
         {items.length === 0 ? (
-          <div className="p-5">
+          <div className="flex min-h-0 flex-1 flex-col justify-center p-5">
             <EmptyState
               title={`No ${lower}s yet`}
               description={`Add the ${lower}s this process tracks — and the columns (KPIs) you want to capture for each — in the ${lower} grid.`}
@@ -231,16 +233,16 @@ export function ProcessDetailsView({ process: p, onManage }: { process: Process;
             />
           </div>
         ) : (
-          <div className="mt-3 overflow-x-auto">
+          <div className="min-h-0 flex-1 overflow-auto">
             <table className="w-full min-w-[1100px] border-collapse text-left text-[13px]">
               <thead>
-                <tr className="border-b">
+                <tr>
                   {columns.map((c) => {
                     const sorted = activeSort?.id === c.id ? activeSort.dir : 0;
                     const values = c.filterable ? [...new Set(scoped.map((i) => c.text(i) || "(blank)"))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : [];
                     const sel = filters[c.id] ?? [];
                     return (
-                      <th key={c.id} className="whitespace-nowrap px-3 py-2.5 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-muted-foreground">
+                      <th key={c.id} className="sticky top-0 z-10 whitespace-nowrap border-b bg-white px-3 py-2.5 text-[11px] dark:bg-card font-bold uppercase tracking-wide text-slate-500 dark:text-muted-foreground">
                         <span className="inline-flex items-center gap-1">
                           <button type="button" className={cn("uppercase hover:text-foreground", sorted && "text-foreground")} onClick={() => setSort({ id: c.id, dir: sorted === 1 ? -1 : 1 })} title="Sort">
                             {c.header}
