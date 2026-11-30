@@ -1,10 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CheckCircle2, Clock, ExternalLink, Flame, LifeBuoy, RefreshCw, Ticket as TicketIcon, X } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { AlertTriangle, ArrowRight, CheckCircle2, Clock, ExternalLink, Flame, Hourglass, LifeBuoy, MessageSquareReply, RefreshCw, Ticket as TicketIcon, X, type LucideIcon } from "lucide-react";
+import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { PageHeader } from "@/components/common/page-header";
-import { KpiCard } from "@/components/common/kpi-card";
 import { ChartCard, AXIS_PROPS, CategoryTick, TooltipCard } from "@/components/charts/chart-card";
 import { EmptyState, PageSkeleton } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -19,8 +18,9 @@ import { fetchComments, fetchTickets, isClosed, isHigh, sampleTickets, ticketUrl
 const DAY = 864e5;
 const ALL = "__all";
 const STALE_DAYS = 14;
+const isWaiting = (t: Ticket) => t.stage.toLowerCase().includes("wait");
 
-type Quick = "open" | "all" | "high" | "stale" | "closed";
+type Quick = "open" | "all" | "high" | "stale" | "closed" | "wait";
 interface Filters {
   quick: Quick;
   stage: string;
@@ -31,7 +31,7 @@ interface Filters {
   search: string;
 }
 const INITIAL: Filters = { quick: "open", stage: ALL, internalStatus: ALL, severity: ALL, assignee: ALL, category: ALL, search: "" };
-const QUICK_LABEL: Record<Quick, string> = { open: "Open", all: "All tickets", high: "High / urgent open", stale: `Open > ${STALE_DAYS} days`, closed: "Closed" };
+const QUICK_LABEL: Record<Quick, string> = { open: "Open", all: "All tickets", high: "High / urgent open", stale: `Open > ${STALE_DAYS} days`, closed: "Closed", wait: "Waiting for response" };
 
 /** VTiger times look like "2026-11-27 06:29:13". */
 const ts = (s: string) => (s ? new Date(s.replace(" ", "T") + (s.includes("T") || s.endsWith("Z") ? "" : "Z")).getTime() : NaN);
@@ -55,6 +55,92 @@ function StageBadge({ stage }: { stage: string }) {
 function SeverityBadge({ severity }: { severity: string }) {
   if (!severity) return <>—</>;
   return <span className={cn("inline-block rounded px-1.5 py-0.5 text-[11px] font-medium", isHigh({ severity }) ? "bg-danger-soft text-danger" : "text-foreground")}>{severity}</span>;
+}
+
+function TileGroup({ title, count, dot, badge, children }: { title: string; count: number; dot: string; badge: string; children: React.ReactNode }) {
+  return (
+    <section>
+      <div className="mb-3 flex items-center gap-3">
+        <span className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1 text-[13px] font-semibold shadow-sm dark:bg-card">
+          <span className={cn("size-2 rounded-full", dot)} />
+          {title}
+          <span className={cn("rounded-full px-1.5 text-[11px]", badge)}>{count}</span>
+        </span>
+        <span className="h-px flex-1 bg-gradient-to-r from-slate-300/70 to-transparent" />
+      </div>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(224px,1fr))] gap-4">{children}</div>
+    </section>
+  );
+}
+
+/** White card: coloured icon square, big number, label and a "View details" footer (matches the HR dashboard look). */
+function Tile({ icon: Icon, color, value, label, active, onClick }: { icon: LucideIcon; color: string; value: React.ReactNode; label: string; active?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`${label}: ${value} - view details`}
+      className={cn(
+        "group flex min-h-[122px] flex-col justify-between rounded-2xl bg-white p-4 text-left shadow-[0_1px_3px_rgba(30,41,90,0.08)] transition hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-card",
+        active && "ring-2 ring-blue-500",
+      )}
+    >
+      <div className="flex items-start gap-3">
+        <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-xl text-white shadow-sm", color)}>
+          <Icon className="size-[22px]" />
+        </span>
+        <div className="min-w-0">
+          <div className="text-[26px] font-bold leading-none tracking-tight tabular-nums text-slate-900 dark:text-foreground">{value}</div>
+          <div className="mt-1 text-[13px] leading-snug text-slate-600 dark:text-muted-foreground">{label}</div>
+        </div>
+      </div>
+      <div className="mt-3 flex items-center justify-between border-t pt-2 text-[12px] font-medium text-slate-700 dark:text-foreground">
+        View details
+        <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+      </div>
+    </button>
+  );
+}
+
+function StatusDonut({ open, closed, range }: { open: number; closed: number; range: string }) {
+  const total = open + closed;
+  const data = total
+    ? [
+        { name: "Open", value: open, color: "#3b82f6" },
+        { name: "Closed", value: closed, color: "#10b981" },
+      ]
+    : [{ name: "None", value: 1, color: "#e2e8f0" }];
+  return (
+    <section className="rounded-2xl bg-white p-5 shadow-[0_1px_3px_rgba(30,41,90,0.08)] dark:bg-card">
+      <h3 className="text-[15px] font-semibold">Ticket Status</h3>
+      <p className="text-xs text-muted-foreground">Created {range}</p>
+      <div className="relative mx-auto mt-2 h-[220px] max-w-[260px]">
+        <ResponsiveContainer width="100%" height="100%">
+          <PieChart>
+            <Pie data={data} dataKey="value" innerRadius={70} outerRadius={95} startAngle={90} endAngle={-270} stroke="none">
+              {data.map((d) => (
+                <Cell key={d.name} fill={d.color} />
+              ))}
+            </Pie>
+          </PieChart>
+        </ResponsiveContainer>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+          <span className="text-3xl font-bold tabular-nums">{total}</span>
+          <span className="text-[11px] uppercase tracking-wide text-muted-foreground">Total</span>
+        </div>
+      </div>
+      <div className="mt-3 flex items-center justify-center gap-5 border-t pt-3 text-xs">
+        {total
+          ? data.map((d) => (
+              <span key={d.name} className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <span className="size-2.5 rounded-full" style={{ background: d.color }} />
+                {d.name} <b className="text-foreground">{d.value}</b>
+              </span>
+            ))
+          : null}
+      </div>
+    </section>
+  );
 }
 
 function BarPanel({ data, color, label, active, onSelect }: { data: { name: string; value: number }[]; color: string; label: string; active?: string; onSelect?: (name: string) => void }) {
@@ -142,6 +228,7 @@ export function SupportTicketsDashboard() {
       closed: tickets.length - open.length,
       high: open.filter(isHigh).length,
       stale: open.filter((t) => age(t) > STALE_DAYS).length,
+      waiting: open.filter(isWaiting).length,
       avgAge: ages.length ? ages.reduce((a, b) => a + b, 0) / ages.length : 0,
     };
   }, [tickets, open, age]);
@@ -157,6 +244,8 @@ export function SupportTicketsDashboard() {
         return open.filter(isHigh);
       case "stale":
         return open.filter((t) => age(t) > STALE_DAYS);
+      case "wait":
+        return open.filter(isWaiting);
       default:
         return open;
     }
@@ -184,7 +273,7 @@ export function SupportTicketsDashboard() {
   if (loading && !feed) return <PageSkeleton />;
 
   return (
-    <div className="space-y-4">
+    <div className="-mx-3 -my-3 min-h-full space-y-4 bg-[#eef0f8] px-3 py-3 lg:-mx-4 lg:px-4 dark:bg-slate-900/60">
       <PageHeader
         title="Support Tickets"
         description={feed?.demo ? "Sample data — VTiger is not connected yet" : `Live from VTiger · tickets created ${formatRange(range)} · updated ${new Date(feed?.fetchedAt ?? Date.now()).toLocaleTimeString()}`}
@@ -207,28 +296,22 @@ export function SupportTicketsDashboard() {
       ) : null}
       {feed?.truncated ? <div className="rounded-lg border bg-muted px-3 py-2 text-xs text-muted-foreground">Only the first 3,000 tickets in this range are loaded. Narrow the date range for complete figures.</div> : null}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <KpiCard label="Total tickets" value={stats.total} icon={TicketIcon} tone="info" hint="Click to list all" onClick={() => set({ ...INITIAL, quick: "all" })} className={cn(f.quick === "all" && "ring-2 ring-ring")} />
-        <KpiCard label="Open" value={stats.open} icon={LifeBuoy} tone="warning" hint={`${stats.closed} closed`} onClick={() => set({ ...INITIAL, quick: "open" })} className={cn(f.quick === "open" && "ring-2 ring-ring")} />
-        <KpiCard label="High / urgent open" value={stats.high} icon={Flame} tone="danger" onClick={() => set({ ...INITIAL, quick: "high" })} className={cn(f.quick === "high" && "ring-2 ring-ring")} />
-        <KpiCard
-          label="Avg age (open)"
-          value={`${stats.avgAge.toFixed(1)}d`}
-          icon={Clock}
-          tone="teal"
-          hint={`${stats.stale} older than ${STALE_DAYS} days`}
-          onClick={() => set({ ...INITIAL, quick: "stale" })}
-          className={cn(f.quick === "stale" && "ring-2 ring-ring")}
-        />
-        <KpiCard
-          label="Resolution rate"
-          value={`${stats.total ? Math.round((stats.closed / stats.total) * 100) : 0}%`}
-          icon={CheckCircle2}
-          tone="success"
-          hint="Click to list closed"
-          onClick={() => set({ ...INITIAL, quick: "closed" })}
-          className={cn(f.quick === "closed" && "ring-2 ring-ring")}
-        />
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <div className="space-y-5">
+          <TileGroup title="Actionable" count={3} dot="bg-red-500" badge="bg-red-100 text-red-600">
+            <Tile icon={Flame} color="bg-red-500" value={stats.high} label="High / Urgent Open" active={f.quick === "high"} onClick={() => set({ ...INITIAL, quick: "high" })} />
+            <Tile icon={Hourglass} color="bg-amber-500" value={stats.stale} label={`Open > ${STALE_DAYS} Days`} active={f.quick === "stale"} onClick={() => set({ ...INITIAL, quick: "stale" })} />
+            <Tile icon={MessageSquareReply} color="bg-cyan-500" value={stats.waiting} label="Waiting for Response" active={f.quick === "wait"} onClick={() => set({ ...INITIAL, quick: "wait" })} />
+          </TileGroup>
+          <TileGroup title="Informative" count={5} dot="bg-blue-500" badge="bg-blue-100 text-blue-600">
+            <Tile icon={TicketIcon} color="bg-blue-500" value={stats.total} label="Total Tickets" active={f.quick === "all"} onClick={() => set({ ...INITIAL, quick: "all" })} />
+            <Tile icon={LifeBuoy} color="bg-violet-500" value={stats.open} label="Open Tickets" active={f.quick === "open"} onClick={() => set({ ...INITIAL, quick: "open" })} />
+            <Tile icon={CheckCircle2} color="bg-emerald-500" value={stats.closed} label="Closed Tickets" active={f.quick === "closed"} onClick={() => set({ ...INITIAL, quick: "closed" })} />
+            <Tile icon={Clock} color="bg-teal-500" value={stats.avgAge.toFixed(1)} label="Avg Age of Open (Days)" active={false} onClick={() => set({ ...INITIAL, quick: "open" })} />
+            <Tile icon={CheckCircle2} color="bg-pink-500" value={`${stats.total ? Math.round((stats.closed / stats.total) * 100) : 0}%`} label="Resolution Rate" active={false} onClick={() => set({ ...INITIAL, quick: "closed" })} />
+          </TileGroup>
+        </div>
+        <StatusDonut open={stats.open} closed={stats.closed} range={formatRange(range)} />
       </div>
 
       {tickets.length === 0 ? (
