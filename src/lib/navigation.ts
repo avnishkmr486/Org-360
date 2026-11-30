@@ -76,6 +76,7 @@ export const NAV_SECTIONS: NavSection[] = [
         roles: EVERYONE,
         children: [
           { title: "Processes & Assignments", href: "/processes" },
+          { title: "Leadership Review", href: "/processes/leadership", roles: LEADERSHIP },
         ],
       },
       {

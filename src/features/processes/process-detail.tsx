@@ -49,6 +49,7 @@ import { describeScope, resolveScopeEmployees, SCOPE_LEVEL_LABELS } from "@/lib/
 import { HealthBadge } from "./health-badge";
 import { AppliedForTab } from "./process-applied-for";
 import { GovernanceTab } from "./process-governance";
+import { LifecycleTab } from "./process-lifecycle";
 import { ProcessTimelineTab } from "./process-timeline";
 import { useUrlFilters } from "@/hooks/use-url-filters";
 import type { Assignment, ComplianceTask } from "@/types";
@@ -215,6 +216,7 @@ function Detail({ process: p }: { process: Process }) {
       <Tabs value={tab} onValueChange={(t) => set({ tab: t === "manage" ? null : t })} className="data-grid-host">
         <TabsList className="shrink-0 flex-wrap">
           <TabsTrigger value="manage">Manage &amp; Track</TabsTrigger>
+          <TabsTrigger value="lifecycle">Governance Lifecycle</TabsTrigger>
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="applied">Applied For</TabsTrigger>
           <TabsTrigger value="governance">Meetings, Notes &amp; Follow-up</TabsTrigger>
@@ -226,6 +228,10 @@ function Detail({ process: p }: { process: Process }) {
 
         <TabsContent value="manage" className="data-grid-host">
           <ManageTab process={p} onOpenMeetings={() => set({ tab: "governance" })} />
+        </TabsContent>
+
+        <TabsContent value="lifecycle" className="pane-scroll">
+          <LifecycleTab process={p} />
         </TabsContent>
 
         <TabsContent value="overview" className="pane-scroll">

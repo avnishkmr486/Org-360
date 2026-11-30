@@ -263,6 +263,81 @@ export interface ProcessActionItem {
   createdBy: string;
   createdAt: ISODateTime;
   completedAt: ISODateTime | null;
+  /** Set when the action was raised from a review (corrective action). */
+  reviewId?: ID | null;
+}
+
+/* ---------------------- IT Process Governance Lifecycle ---------------------- */
+
+/** A control point inside the process where something must be verified. */
+export interface ProcessCheckpoint {
+  id: ID;
+  title: string;
+  /** What "passed" means. */
+  criteria: string;
+}
+
+/** A policy / regulatory / audit requirement the process must satisfy. */
+export interface ComplianceRequirement {
+  id: ID;
+  title: string;
+  /** Policy, standard or clause reference (e.g. "ISO 27001 A.12.1"). */
+  reference: string;
+}
+
+export type ExecutionStatus = "on_track" | "delayed" | "blocked" | "completed";
+
+/** Stage 3: the owner's update for one execution / period of the process. */
+export interface ProcessExecutionUpdate {
+  id: ID;
+  /** Period (or run date) this update covers. */
+  periodDate: ISODate;
+  status: ExecutionStatus;
+  /** KPI id → measured value. */
+  kpiValues: Record<string, string>;
+  /** Was this run completed within the SLA? null = not applicable. */
+  slaMet: boolean | null;
+  /** Activities / steps that were skipped or not done this period. */
+  missedActivities: number;
+  /** Checkpoint ids passed this period. */
+  checkpointsPassed?: ID[];
+  notes: string;
+  /** Supporting evidence: links and/or uploaded file metadata. */
+  evidence: { id: ID; name: string; url: string }[];
+  byId: ID | null;
+  by: string;
+  at: ISODateTime;
+}
+
+export type RiskStatus = "open" | "mitigating" | "closed";
+
+export interface ProcessRisk {
+  id: ID;
+  title: string;
+  severity: RiskLevel;
+  status: RiskStatus;
+  ownerId: ID | null;
+  mitigation: string;
+  createdAt: ISODateTime;
+  closedAt: ISODateTime | null;
+}
+
+export type ReviewCadence = "weekly" | "monthly";
+export type ReviewAssessment = "healthy" | "needs_attention" | "critical";
+
+/** Stage 5: a department head's periodic review of the process. */
+export interface ProcessReview {
+  id: ID;
+  cadence: ReviewCadence;
+  reviewDate: ISODate;
+  assessment: ReviewAssessment;
+  /** Governance health score at the time of review (0–100, null = no data). */
+  scoreSnapshot: number | null;
+  comments: string;
+  actionRequired: boolean;
+  reviewerId: ID | null;
+  reviewer: string;
+  at: ISODateTime;
 }
 
 export interface Process {
@@ -324,7 +399,17 @@ export interface Process {
   itemLabel?: string;
   kpis?: ProcessKpi[];
   items?: TrackedItem[];
+  /** Corrective actions (stage 6) — also the process's general action list. */
   actions?: ProcessActionItem[];
+  /* Governance lifecycle (all optional so data saved by older builds stays valid). */
+  backupOwnerId?: ID | null;
+  expectedOutcome?: string;
+  checkpoints?: ProcessCheckpoint[];
+  complianceRequirements?: ComplianceRequirement[];
+  reviewCadence?: ReviewCadence;
+  executionUpdates?: ProcessExecutionUpdate[];
+  risks?: ProcessRisk[];
+  reviews?: ProcessReview[];
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }

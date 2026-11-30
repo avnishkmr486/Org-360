@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "tsx scripts/logic-tests.ts && tsx scripts/access-check.ts && tsx scripts/employee-import-check.ts && tsx scripts/process-import-check.ts",
+    "test": "tsx scripts/logic-tests.ts && tsx scripts/access-check.ts && tsx scripts/employee-import-check.ts && tsx scripts/process-import-check.ts && tsx scripts/governance-check.ts",
     "seed:stats": "tsx scripts/seed-stats.ts"
   },
   "dependencies": {

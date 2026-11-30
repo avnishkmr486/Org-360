@@ -28,3 +28,4 @@ export async function getDashboardMetrics(filter: AnalyticsFilter, scope: DataSc
 export * from "./auth";
 export * from "./process-tracking";
 export * from "./ecosystem";
+export * from "./process-lifecycle";

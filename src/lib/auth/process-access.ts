@@ -1,6 +1,6 @@
 /**
  * Who may do what inside one process.
- *  - manage:     owner / responsible / follow-up owner, or anyone with the "processes.manage" permission.
+ *  - manage:     owner / backup owner / responsible / follow-up owner, or anyone with the "processes.manage" permission.
  *                Defines KPIs, runs the action list, edits and deletes any item.
  *  - contribute: manage, plus everyone responsible for or impacted by the process (reviewer, stakeholders,
  *                meeting attendees, people in its scope or assignments, anyone with tasks on it).
@@ -18,7 +18,7 @@ export interface ProcessAccess {
 export function involvedEmployeeIds(db: Pick<Database, "tasks" | "assignments">, p: Process): Set<string> {
   const ids = new Set<string>();
   const add = (id: string | null | undefined) => id && ids.add(id);
-  [p.ownerId, p.responsibleId, p.reviewerId, p.followUpOwnerId, p.escalationContactId].forEach(add);
+  [p.ownerId, p.backupOwnerId, p.responsibleId, p.reviewerId, p.followUpOwnerId, p.escalationContactId].forEach(add);
   [...p.stakeholderIds, ...p.meetingAttendeeIds, ...p.scope.employeeIds].forEach(add);
   for (const a of db.assignments) if (a.processId === p.id) [a.ownerId, a.reviewerId, ...a.employeeIds].forEach(add);
   for (const t of db.tasks) if (t.processId === p.id) ids.add(t.employeeId);
@@ -26,7 +26,7 @@ export function involvedEmployeeIds(db: Pick<Database, "tasks" | "assignments">,
 }
 
 export function processAccess(db: Pick<Database, "tasks" | "assignments">, role: AppRole, employeeId: string | null, p: Process): ProcessAccess {
-  const lead = !!employeeId && (p.ownerId === employeeId || p.responsibleId === employeeId || p.followUpOwnerId === employeeId);
+  const lead = !!employeeId && (p.ownerId === employeeId || p.backupOwnerId === employeeId || p.responsibleId === employeeId || p.followUpOwnerId === employeeId);
   const manage = can(role, "processes.manage") || lead;
   const contribute = manage || (!!employeeId && involvedEmployeeIds(db, p).has(employeeId));
   return { manage, contribute };
