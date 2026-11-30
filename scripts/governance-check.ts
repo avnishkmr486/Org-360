@@ -104,6 +104,30 @@ async function main() {
     setUiState({ currentUserId: "USR-01" });
   });
 
+  await test("each stage saves: registration with a blank legacy objective, leadership remarks", async () => {
+    setUiState({ currentUserId: "USR-01" });
+    const p0 = getDb().processes.find((p) => p.status === "active")!;
+    // A process saved with an empty objective can still save its backup owner (only changed fields are sent).
+    const db = getDb();
+    db.processes = db.processes.map((p) => (p.id === p0.id ? { ...p, objective: "" } : p));
+    const other = getDb().employees.find((e) => e.status === "active" && e.id !== p0.ownerId && e.id !== p0.backupOwnerId)!;
+    await repo.saveGovernanceDetails(p0.id, { backupOwnerId: other.id });
+    assert.equal(getDb().processes.find((x) => x.id === p0.id)!.backupOwnerId, other.id);
+    await assert.rejects(repo.saveGovernanceDetails(p0.id, { objective: "abc" }), /objective/i);
+
+    await assert.rejects(repo.addLeadershipNote(p0.id, "   "), /remark/i);
+    await repo.addLeadershipNote(p0.id, "Approved extra approver");
+    const notes = getDb().processes.find((x) => x.id === p0.id)!.leadershipNotes!;
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].text, "Approved extra approver");
+    const emp = getDb().users.find((u) => u.role === "employee" && u.employeeId && u.employeeId !== p0.reviewerId);
+    if (emp) {
+      setUiState({ currentUserId: emp.id });
+      await assert.rejects(repo.addLeadershipNote(p0.id, "x"));
+      setUiState({ currentUserId: "USR-01" });
+    }
+  });
+
   await test("Leadership Review is open to leadership roles only", () => {
     assert.equal(canAccessPath("senior_management", "/processes/leadership"), true);
     assert.equal(canAccessPath("department_head", "/processes/leadership"), true);

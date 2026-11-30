@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, ClipboardCheck, ExternalLink, HeartPulse, Loader2, Paperclip, PlayCircle, Plus, Save, ShieldAlert, Trash2, Workflow, Wrench } from "lucide-react";
+import { AlertTriangle, ArrowRight, Check, Circle, ClipboardCheck, ExternalLink, HeartPulse, Loader2, Paperclip, PlayCircle, Plus, Save, ShieldAlert, Trash2, Workflow, Wrench } from "lucide-react";
 import { DashboardTile } from "@/components/dashboard/dashboard-tile";
 import type { ExecutionStatus, Process, ProcessActionStatus, ReviewAssessment, ReviewCadence, RiskLevel, RiskStatus } from "@/types";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,7 @@ import { FREQUENCY_LABELS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import { daysBetween, formatDate } from "@/lib/utils/dates";
 import { GOV_HEALTH_META, governanceScore, kpiMet, lifecycle, currentStage, type GovernanceScore, type StageKey, type StageResult, type StageState } from "@/lib/calculations/process-governance";
-import { addExecutionUpdate, addReview, canReviewProcess, removeExecutionUpdate, removeRisk, saveAction, saveGovernanceDetails, saveRisk, setActionStatus } from "@/lib/repositories";
+import { addExecutionUpdate, addLeadershipNote, addReview, canReviewProcess, removeExecutionUpdate, removeRisk, saveAction, saveGovernanceDetails, saveRisk, setActionStatus } from "@/lib/repositories";
 import { uid } from "@/lib/utils/random";
 
 /* --------------------------------------------- shared bits --------------------------------------------- */
@@ -72,7 +72,16 @@ function Pick<T extends string>({ value, onChange, options, disabled, className 
   );
 }
 
-function Panel({ title, description, children, actions }: { title: string; description?: string; children: ReactNode; actions?: ReactNode }) {
+/**
+ * Stage panel. When `onSave` is given, a Save button sits in the header and at the bottom; it is always clickable for
+ * people allowed to edit (nothing-to-save is reported, not hidden), and disabled only while saving or without permission.
+ */
+function Panel({ title, description, children, actions, onSave, busy, canSave = true, noPermission }: { title: string; description?: string; children: ReactNode; actions?: ReactNode; onSave?: () => void; busy?: boolean; canSave?: boolean; noPermission?: string }) {
+  const save = onSave ? (
+    <Button size="sm" onClick={onSave} disabled={busy || !canSave} title={!canSave ? noPermission : undefined}>
+      {busy ? <Loader2 className="animate-spin" /> : <Save />} Save
+    </Button>
+  ) : null;
   return (
     <section className="card-elevated p-5">
       <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
@@ -80,12 +89,23 @@ function Panel({ title, description, children, actions }: { title: string; descr
           <h3 className="text-sm font-semibold">{title}</h3>
           {description ? <p className="mt-0.5 text-xs text-muted-foreground">{description}</p> : null}
         </div>
-        {actions}
+        <div className="flex flex-wrap items-center gap-2">
+          {actions}
+          {save}
+        </div>
       </div>
       {children}
+      {onSave ? (
+        <div className="mt-5 flex items-center justify-end gap-3 border-t pt-4">
+          {!canSave && noPermission ? <span className="text-xs text-muted-foreground">{noPermission}</span> : null}
+          {save}
+        </div>
+      ) : null}
     </section>
   );
 }
+
+const nothingToSave = (what = "Nothing new to save.") => toast.info(what);
 
 async function run(fn: () => Promise<void>, ok: string, setBusy: (b: boolean) => void) {
   setBusy(true);
@@ -219,13 +239,24 @@ function RegistrationPanel({ p }: { p: Process }) {
     <Panel
       title="1 · Process Registration"
       description="Every department registers its processes with objective, frequency, owner, backup owner and expected outcome."
-      actions={
-        canEdit ? (
-          <Button size="sm" disabled={!dirty || busy} onClick={() => run(() => saveGovernanceDetails(p.id, d), "Registration saved", setBusy)}>
-            {busy ? <Loader2 className="animate-spin" /> : <Save />} Save
-          </Button>
-        ) : null
-      }
+      busy={busy}
+      canSave={canEdit}
+      noPermission="Only the process owner, backup owner, responsible person or a process manager can edit this."
+      onSave={() => {
+        if (!dirty) return nothingToSave("No changes — registration is already saved.");
+        const o = init();
+        // Send only what changed, so an untouched (legacy) field never blocks saving another one.
+        void run(
+          () =>
+            saveGovernanceDetails(p.id, {
+              ...(d.objective !== o.objective ? { objective: d.objective } : {}),
+              ...(d.backupOwnerId !== o.backupOwnerId ? { backupOwnerId: d.backupOwnerId } : {}),
+              ...(d.expectedOutcome !== o.expectedOutcome ? { expectedOutcome: d.expectedOutcome } : {}),
+            }),
+          "Registration saved",
+          setBusy,
+        );
+      }}
     >
       <div className="grid gap-4 md:grid-cols-3">
         <Field label="Department">
@@ -299,8 +330,9 @@ function DefinitionPanel({ p }: { p: Process }) {
   const dirty = JSON.stringify(d) !== JSON.stringify(init());
   const kpis = p.kpis ?? [];
 
-  const save = () =>
-    run(
+  const save = () => {
+    if (!dirty) return nothingToSave("No changes — definition is already saved.");
+    void run(
       () =>
         saveGovernanceDetails(p.id, {
           slaDays: d.slaDays === "" ? null : Number(d.slaDays),
@@ -310,18 +342,16 @@ function DefinitionPanel({ p }: { p: Process }) {
       "Definition saved",
       setBusy,
     );
+  };
 
   return (
     <Panel
       title="2 · Process Definition"
       description="Define the SOP, activities, checkpoints, SLA, KPIs and compliance requirements."
-      actions={
-        canEdit ? (
-          <Button size="sm" disabled={!dirty || busy} onClick={save}>
-            {busy ? <Loader2 className="animate-spin" /> : <Save />} Save
-          </Button>
-        ) : null
-      }
+      busy={busy}
+      canSave={canEdit}
+      noPermission="Only the process owner, backup owner, responsible person or a process manager can edit this."
+      onSave={save}
     >
       <div className="grid gap-5 lg:grid-cols-2">
         <div className="space-y-4">
@@ -420,8 +450,16 @@ function ExecutionPanel({ p }: { p: Process }) {
 
   return (
     <div className="space-y-4">
-      {canEdit ? (
-        <Panel title="3 · Process Execution" description="The assigned owner executes the process and updates its status, metrics and supporting evidence.">
+      <Panel
+        title="3 · Process Execution"
+        description="The assigned owner executes the process and updates its status, metrics and supporting evidence. Save logs this update to the history below."
+        busy={busy}
+        canSave={canEdit}
+        noPermission="Only the owner, backup owner or responsible person can log execution updates."
+        onSave={() => void submit()}
+      >
+        {canEdit ? (
+          <>
           <div className="grid gap-4 md:grid-cols-4">
             <Field label="Period / run date">
               <Input type="date" value={d.periodDate} max={today} onChange={(e) => setD((x) => ({ ...x, periodDate: e.target.value }))} />
@@ -494,17 +532,11 @@ function ExecutionPanel({ p }: { p: Process }) {
               <Textarea rows={4} value={d.notes} onChange={(e) => setD((x) => ({ ...x, notes: e.target.value }))} placeholder="What was done, issues, blockers…" />
             </Field>
           </div>
-          <div className="mt-4 flex justify-end">
-            <Button onClick={submit} disabled={busy}>
-              {busy ? <Loader2 className="animate-spin" /> : <Save />} Log execution update
-            </Button>
-          </div>
-        </Panel>
-      ) : (
-        <Panel title="3 · Process Execution" description="Only the owner, backup owner or responsible person can log execution updates.">
-          <span />
-        </Panel>
-      )}
+          </>
+        ) : (
+          <p className="text-xs text-muted-foreground">Only the owner, backup owner or responsible person can log execution updates.</p>
+        )}
+      </Panel>
 
       <Panel title={`Execution history (${updates.length})`}>
         {updates.length ? (
@@ -597,84 +629,109 @@ function MonitoringPanel({ p, gov }: { p: Process; gov: GovernanceScore }) {
   const access = processAccess(db, role, employee?.id ?? null, p);
   const blank = { title: "", severity: "medium" as RiskLevel, ownerId: null as string | null, mitigation: "" };
   const [d, setD] = useState(blank);
+  const [statusDraft, setStatusDraft] = useState<Record<string, RiskStatus>>({});
   const [busy, setBusy] = useState(false);
   const risks = [...(p.risks ?? [])].sort((a, b) => (a.status === "closed" ? 1 : 0) - (b.status === "closed" ? 1 : 0) || ["high", "medium", "low"].indexOf(a.severity) - ["high", "medium", "low"].indexOf(b.severity));
+  const changed = risks.filter((r) => statusDraft[r.id] && statusDraft[r.id] !== r.status);
+
+  const save = async () => {
+    const hasNew = !!d.title.trim();
+    if (!hasNew && !changed.length) {
+      if (d.ownerId || d.mitigation.trim()) return void toast.error("Describe the risk before saving.");
+      return nothingToSave("Nothing new to save — add a risk or change a risk's status first.");
+    }
+    const ok = await run(
+      async () => {
+        for (const r of changed) await saveRisk(p.id, { id: r.id, title: r.title, severity: r.severity, status: statusDraft[r.id], ownerId: r.ownerId, mitigation: r.mitigation });
+        if (hasNew) await saveRisk(p.id, { ...d, status: "open" });
+      },
+      hasNew && changed.length ? "Risk added and statuses saved" : hasNew ? "Risk added" : "Risk statuses saved",
+      setBusy,
+    );
+    if (ok) {
+      setD(blank);
+      setStatusDraft({});
+    }
+  };
 
   return (
-    <div className="space-y-4">
-      <Panel title="4 · Performance Monitoring" description="Process health is calculated from KPI performance, SLA compliance, missed activities and open risks (last 90 days).">
-        <div className="flex flex-col gap-6 md:flex-row md:items-center">
-          <div className="flex shrink-0 justify-center">
-            <ScoreRing score={gov.score} health={gov.health} size={140} />
-          </div>
-          <div className="flex-1 space-y-3">
-            {gov.components.map((c) => (
-              <div key={c.key}>
-                <div className="mb-1 flex justify-between text-xs">
-                  <span className="font-medium">
-                    {c.label} <span className="font-normal text-muted-foreground">· weight {c.weight}%</span>
-                  </span>
-                  <span className="tabular-nums">{c.score === null ? "no data" : Math.round(c.score)}</span>
-                </div>
-                <div className="h-2 overflow-hidden rounded-full bg-muted">
-                  <div className="h-full rounded-full" style={{ width: `${c.score ?? 0}%`, background: GOV_HEALTH_META[c.score === null ? "no_data" : c.score >= 80 ? "healthy" : c.score >= 60 ? "needs_attention" : "critical"].color }} />
-                </div>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">{c.detail}</p>
-              </div>
-            ))}
-          </div>
+    <Panel
+      title="4 · Performance Monitoring"
+      description="Process health is calculated from KPI performance, SLA compliance, missed activities and open risks (last 90 days). Save records new risks and risk status changes."
+      busy={busy}
+      canSave={access.contribute}
+      noPermission="Only people involved in this process can update its risks."
+      onSave={() => void save()}
+    >
+      <div className="flex flex-col gap-6 md:flex-row md:items-center">
+        <div className="flex shrink-0 justify-center">
+          <ScoreRing score={gov.score} health={gov.health} size={140} />
         </div>
-        <p className="mt-4 text-[11px] text-muted-foreground">Score bands: 80+ Healthy · 60–79 Needs attention · below 60 Critical. Components without data are left out of the weighting.</p>
-      </Panel>
+        <div className="flex-1 space-y-3">
+          {gov.components.map((c) => (
+            <div key={c.key}>
+              <div className="mb-1 flex justify-between text-xs">
+                <span className="font-medium">
+                  {c.label} <span className="font-normal text-muted-foreground">· weight {c.weight}%</span>
+                </span>
+                <span className="tabular-nums">{c.score === null ? "no data" : Math.round(c.score)}</span>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-muted">
+                <div className="h-full rounded-full" style={{ width: `${c.score ?? 0}%`, background: GOV_HEALTH_META[c.score === null ? "no_data" : c.score >= 80 ? "healthy" : c.score >= 60 ? "needs_attention" : "critical"].color }} />
+              </div>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">{c.detail}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+      <p className="mt-4 text-[11px] text-muted-foreground">Score bands: 80+ Healthy · 60–79 Needs attention · below 60 Critical. Components without data are left out of the weighting.</p>
 
-      <Panel title={`Risk register (${risks.filter((r) => r.status !== "closed").length} open)`} description="Open risks lower the health score: high −35, medium −15, low −5.">
+      <div className="mt-6 border-t pt-5">
+        <h4 className="text-sm font-semibold">Risk register ({risks.filter((r) => r.status !== "closed").length} open)</h4>
+        <p className="mb-3 text-xs text-muted-foreground">Open risks lower the health score: high −35, medium −15, low −5.</p>
         {access.contribute ? (
-          <div className="mb-4 grid gap-2 md:grid-cols-[2fr_130px_1.2fr_2fr_auto]">
-            <Input placeholder="Risk description" value={d.title} onChange={(e) => setD((x) => ({ ...x, title: e.target.value }))} />
+          <div className="mb-4 grid gap-2 md:grid-cols-[2fr_130px_1.2fr_2fr]">
+            <Input placeholder="New risk — description" value={d.title} onChange={(e) => setD((x) => ({ ...x, title: e.target.value }))} />
             <Pick value={d.severity} onChange={(v) => setD((x) => ({ ...x, severity: v }))} options={[{ value: "high", label: "High" }, { value: "medium", label: "Medium" }, { value: "low", label: "Low" }]} />
             <Combobox value={d.ownerId} onChange={(v) => setD((x) => ({ ...x, ownerId: v }))} options={people} placeholder="Risk owner" searchPlaceholder="Search employees…" />
             <Input placeholder="Mitigation" value={d.mitigation} onChange={(e) => setD((x) => ({ ...x, mitigation: e.target.value }))} />
-            <Button
-              disabled={busy}
-              onClick={async () => {
-                if (await run(() => saveRisk(p.id, { ...d, status: "open" }), "Risk added", setBusy)) setD(blank);
-              }}
-            >
-              <Plus /> Add risk
-            </Button>
           </div>
         ) : null}
         {risks.length ? (
           <ul className="divide-y rounded-lg border">
-            {risks.map((r) => (
-              <li key={r.id} className={cn("flex flex-wrap items-center gap-3 px-3 py-2 text-sm", r.status === "closed" && "opacity-60")}>
-                <ShieldAlert className={cn("size-4", r.severity === "high" ? "text-danger" : r.severity === "medium" ? "text-warning" : "text-muted-foreground")} />
-                <span className="min-w-[200px] flex-1">
-                  <span className="font-medium">{r.title}</span>
-                  {r.mitigation ? <span className="block text-xs text-muted-foreground">Mitigation: {r.mitigation}</span> : null}
-                </span>
-                <ToneBadge tone={RISK_TONE[r.severity]}>{r.severity}</ToneBadge>
-                <span className="text-xs text-muted-foreground">{r.ownerId ? L.empName(r.ownerId) : "No owner"}</span>
-                <Pick
-                  className="h-8 w-[130px] text-xs"
-                  value={r.status}
-                  disabled={!access.contribute}
-                  onChange={(v: RiskStatus) => run(() => saveRisk(p.id, { id: r.id, title: r.title, severity: r.severity, status: v, ownerId: r.ownerId, mitigation: r.mitigation }), "Risk updated", () => {})}
-                  options={[{ value: "open", label: "Open" }, { value: "mitigating", label: "Mitigating" }, { value: "closed", label: "Closed" }]}
-                />
-                {access.manage ? (
-                  <Button variant="ghost" size="icon-sm" aria-label="Remove risk" onClick={() => run(() => removeRisk(p.id, r.id), "Risk removed", () => {})}>
-                    <Trash2 />
-                  </Button>
-                ) : null}
-              </li>
-            ))}
+            {risks.map((r) => {
+              const status = statusDraft[r.id] ?? r.status;
+              return (
+                <li key={r.id} className={cn("flex flex-wrap items-center gap-3 px-3 py-2 text-sm", status === "closed" && "opacity-60")}>
+                  <ShieldAlert className={cn("size-4", r.severity === "high" ? "text-danger" : r.severity === "medium" ? "text-warning" : "text-muted-foreground")} />
+                  <span className="min-w-[200px] flex-1">
+                    <span className="font-medium">{r.title}</span>
+                    {r.mitigation ? <span className="block text-xs text-muted-foreground">Mitigation: {r.mitigation}</span> : null}
+                  </span>
+                  <ToneBadge tone={RISK_TONE[r.severity]}>{r.severity}</ToneBadge>
+                  <span className="text-xs text-muted-foreground">{r.ownerId ? L.empName(r.ownerId) : "No owner"}</span>
+                  <Pick
+                    className={cn("h-8 w-[130px] text-xs", status !== r.status && "border-primary")}
+                    value={status}
+                    disabled={!access.contribute}
+                    onChange={(v: RiskStatus) => setStatusDraft((x) => ({ ...x, [r.id]: v }))}
+                    options={[{ value: "open", label: "Open" }, { value: "mitigating", label: "Mitigating" }, { value: "closed", label: "Closed" }]}
+                  />
+                  {access.manage ? (
+                    <Button variant="ghost" size="icon-sm" aria-label="Remove risk" onClick={() => run(() => removeRisk(p.id, r.id), "Risk removed", () => {})}>
+                      <Trash2 />
+                    </Button>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p className="text-xs text-muted-foreground">No risks logged.</p>
         )}
-      </Panel>
-    </div>
+        {changed.length ? <p className="mt-2 text-xs text-primary">{changed.length} unsaved status change{changed.length === 1 ? "" : "s"} — click Save.</p> : null}
+      </div>
+    </Panel>
   );
 }
 
@@ -687,7 +744,9 @@ function ReviewPanel({ p, gov, onAction }: { p: Process; gov: GovernanceScore; o
   const { role, employee } = useCurrentUser();
   const canManage = processAccess(db, role, employee?.id ?? null, p).manage;
   const canReview = canReviewProcess(p);
-  const cadence: ReviewCadence = p.reviewCadence ?? "monthly";
+  const savedCadence: ReviewCadence = p.reviewCadence ?? "monthly";
+  const [cadence, setCadence] = useState<ReviewCadence>(savedCadence);
+  useEffect(() => setCadence(savedCadence), [savedCadence]);
   const suggested: ReviewAssessment = gov.health === "critical" ? "critical" : gov.health === "needs_attention" ? "needs_attention" : "healthy";
   const blank = () => ({ reviewDate: today, assessment: suggested, comments: "", actionRequired: suggested !== "healthy", actionTitle: "", actionNotes: "", actionOwner: (p.ownerId ?? null) as string | null, actionEta: "" });
   const [d, setD] = useState(blank);
@@ -696,10 +755,22 @@ function ReviewPanel({ p, gov, onAction }: { p: Process; gov: GovernanceScore; o
   const last = reviews[0];
   const nextDue = last ? new Date(new Date(last.reviewDate).getTime() + (cadence === "weekly" ? 7 : 30) * 864e5).toISOString().slice(0, 10) : today;
 
+  const cadenceChanged = cadence !== savedCadence;
   const submit = async () => {
+    // People who manage the process but cannot review it can still save the cadence.
+    if (!canReview) {
+      if (!cadenceChanged) return nothingToSave("No changes — review cadence is already saved.");
+      await run(() => saveGovernanceDetails(p.id, { reviewCadence: cadence }), "Review cadence saved", setBusy);
+      return;
+    }
+    if (d.actionRequired && d.actionTitle.trim() && (!d.actionOwner || !d.actionEta)) {
+      toast.error("The corrective action needs a responsible person and a target completion date.");
+      return;
+    }
     const ok = await run(
-      () =>
-        addReview(p.id, {
+      async () => {
+        if (cadenceChanged && canManage) await saveGovernanceDetails(p.id, { reviewCadence: cadence });
+        await addReview(p.id, {
           cadence,
           reviewDate: d.reviewDate,
           assessment: d.assessment,
@@ -707,8 +778,9 @@ function ReviewPanel({ p, gov, onAction }: { p: Process; gov: GovernanceScore; o
           comments: d.comments,
           actionRequired: d.actionRequired,
           action: d.actionRequired && d.actionTitle.trim() ? { title: d.actionTitle, notes: d.actionNotes, ownerId: d.actionOwner, eta: d.actionEta || null } : null,
-        }),
-      "Review recorded",
+        });
+      },
+      "Review saved",
       setBusy,
     );
     if (ok) {
@@ -722,11 +794,15 @@ function ReviewPanel({ p, gov, onAction }: { p: Process; gov: GovernanceScore; o
     <div className="space-y-4">
       <Panel
         title="5 · Review & Assessment"
-        description="Department heads review process performance weekly or monthly."
+        description="Department heads review process performance weekly or monthly. Save records this review (and any corrective action raised with it)."
+        busy={busy}
+        canSave={canReview || canManage}
+        noPermission="Reviews are recorded by department heads, leadership or the process reviewer."
+        onSave={() => void submit()}
         actions={
           <div className="flex items-center gap-2 text-xs">
             <span className="text-muted-foreground">Cadence</span>
-            <Pick className="h-8 w-[120px] text-xs" value={cadence} disabled={!canManage} onChange={(v: ReviewCadence) => run(() => saveGovernanceDetails(p.id, { reviewCadence: v }), "Review cadence saved", () => {})} options={[{ value: "weekly", label: "Weekly" }, { value: "monthly", label: "Monthly" }]} />
+            <Pick className={cn("h-8 w-[120px] text-xs", cadenceChanged && "border-primary")} value={cadence} disabled={!canManage} onChange={(v: ReviewCadence) => setCadence(v)} options={[{ value: "weekly", label: "Weekly" }, { value: "monthly", label: "Monthly" }]} />
             <ToneBadge tone={nextDue < today ? "danger" : "info"}>{last ? (nextDue < today ? `overdue since ${formatDate(nextDue)}` : `next due ${formatDate(nextDue)}`) : "first review due"}</ToneBadge>
           </div>
         }
@@ -768,14 +844,9 @@ function ReviewPanel({ p, gov, onAction }: { p: Process; gov: GovernanceScore; o
                 </div>
               </div>
             ) : null}
-            <div className="flex justify-end">
-              <Button onClick={submit} disabled={busy}>
-                {busy ? <Loader2 className="animate-spin" /> : <CheckCircle2 />} Record review
-              </Button>
-            </div>
           </div>
         ) : (
-          <p className="text-xs text-muted-foreground">Reviews are recorded by department heads, leadership or the process reviewer.</p>
+          <p className="text-xs text-muted-foreground">Reviews are recorded by department heads, leadership or the process reviewer.{canManage ? " You can change and save the review cadence." : ""}</p>
         )}
       </Panel>
 
@@ -815,28 +886,48 @@ function CorrectivePanel({ p }: { p: Process }) {
   const access = processAccess(db, role, employee?.id ?? null, p);
   const blank = { title: "", notes: "", ownerId: (p.ownerId ?? null) as string | null, eta: "" };
   const [d, setD] = useState(blank);
+  const [statusDraft, setStatusDraft] = useState<Record<string, ProcessActionStatus>>({});
   const [busy, setBusy] = useState(false);
   const actions = [...(p.actions ?? [])].sort((a, b) => (a.status === "done" ? 1 : 0) - (b.status === "done" ? 1 : 0) || (a.eta ?? "9999").localeCompare(b.eta ?? "9999"));
+  const changed = actions.filter((a) => statusDraft[a.id] && statusDraft[a.id] !== a.status);
+  const canMoveAny = access.manage || actions.some((a) => !!employee && a.ownerId === employee.id);
 
-  const add = async () => {
-    if (!d.ownerId || !d.eta) {
-      toast.error("A corrective action needs a responsible person and a target completion date.");
-      return;
+  const save = async () => {
+    const hasNew = !!d.title.trim();
+    if (!hasNew && !changed.length) {
+      if (d.notes.trim() || d.eta) return void toast.error("Describe the action plan before saving.");
+      return nothingToSave("Nothing new to save — add an action or change an action's status first.");
     }
-    if (await run(() => saveAction(p.id, { title: d.title, notes: d.notes, ownerId: d.ownerId, eta: d.eta, status: "open" }), "Corrective action added", setBusy)) setD(blank);
+    if (hasNew && (!d.ownerId || !d.eta)) return void toast.error("A corrective action needs a responsible person and a target completion date.");
+    const ok = await run(
+      async () => {
+        for (const a of changed) await setActionStatus(p.id, a.id, statusDraft[a.id]);
+        if (hasNew) await saveAction(p.id, { title: d.title, notes: d.notes, ownerId: d.ownerId, eta: d.eta, status: "open" });
+      },
+      hasNew && changed.length ? "Action added and statuses saved" : hasNew ? "Corrective action added" : "Action statuses saved",
+      setBusy,
+    );
+    if (ok) {
+      setD(blank);
+      setStatusDraft({});
+    }
   };
 
   return (
-    <Panel title="6 · Corrective Action" description="Processes requiring attention get an action plan, a responsible person and a target completion date.">
+    <Panel
+      title="6 · Corrective Action"
+      description="Processes requiring attention get an action plan, a responsible person and a target completion date. Save adds the new action and any status changes."
+      busy={busy}
+      canSave={canMoveAny}
+      noPermission="Only the process owner, a process manager or an action's responsible person can update corrective actions."
+      onSave={() => void save()}
+    >
       {access.manage ? (
-        <div className="mb-4 grid gap-2 md:grid-cols-[2fr_1.2fr_150px_auto]">
-          <Input placeholder="Action plan — what will be done" value={d.title} onChange={(e) => setD((x) => ({ ...x, title: e.target.value }))} />
+        <div className="mb-4 grid gap-2 md:grid-cols-[2fr_1.2fr_170px]">
+          <Input placeholder="New action plan — what will be done" value={d.title} onChange={(e) => setD((x) => ({ ...x, title: e.target.value }))} />
           <Combobox value={d.ownerId} onChange={(v) => setD((x) => ({ ...x, ownerId: v }))} options={people} placeholder="Responsible person" searchPlaceholder="Search employees…" />
-          <Input type="date" min={today} value={d.eta} onChange={(e) => setD((x) => ({ ...x, eta: e.target.value }))} aria-label="Target completion date" />
-          <Button onClick={add} disabled={busy}>
-            <Plus /> Add action
-          </Button>
-          <Textarea className="md:col-span-4" rows={2} placeholder="Details / steps (optional)" value={d.notes} onChange={(e) => setD((x) => ({ ...x, notes: e.target.value }))} />
+          <Input type="date" min={today} value={d.eta} onChange={(e) => setD((x) => ({ ...x, eta: e.target.value }))} aria-label="Target completion date" title="Target completion date" />
+          <Textarea className="md:col-span-3" rows={2} placeholder="Details / steps (optional)" value={d.notes} onChange={(e) => setD((x) => ({ ...x, notes: e.target.value }))} />
         </div>
       ) : null}
       {actions.length ? (
@@ -869,10 +960,10 @@ function CorrectivePanel({ p }: { p: Process }) {
                     <td className="px-2 py-1.5">{a.reviewId ? <ToneBadge tone="info">Review</ToneBadge> : <ToneBadge tone="neutral">Manual</ToneBadge>}</td>
                     <td className="px-2 py-1.5">
                       <Pick
-                        className="h-8 w-[130px] text-xs"
-                        value={a.status}
+                        className={cn("h-8 w-[130px] text-xs", statusDraft[a.id] && statusDraft[a.id] !== a.status && "border-primary")}
+                        value={statusDraft[a.id] ?? a.status}
                         disabled={!canMove}
-                        onChange={(v: ProcessActionStatus) => run(() => setActionStatus(p.id, a.id, v), "Action updated", () => {})}
+                        onChange={(v: ProcessActionStatus) => setStatusDraft((x) => ({ ...x, [a.id]: v }))}
                         options={[{ value: "open", label: "Open" }, { value: "in_progress", label: "In progress" }, { value: "done", label: "Done" }]}
                       />
                     </td>
@@ -885,6 +976,7 @@ function CorrectivePanel({ p }: { p: Process }) {
       ) : (
         <p className="text-xs text-muted-foreground">No corrective actions.</p>
       )}
+      {changed.length ? <p className="mt-2 text-xs text-primary">{changed.length} unsaved status change{changed.length === 1 ? "" : "s"} — click Save.</p> : null}
     </Panel>
   );
 }
@@ -907,10 +999,22 @@ function LeadershipPanel({ p, gov, stages }: { p: Process; gov: GovernanceScore;
     ["Improvement trend", trend === null ? "Needs two scored reviews" : `${trend >= 0 ? "+" : ""}${trend} pts across ${reviews.length} reviews`],
     ["Lifecycle", `${stages.filter((s) => s.state === "done").length}/7 stages complete`],
   ];
+  const canRemark = canReviewProcess(p);
+  const [remark, setRemark] = useState("");
+  const [busy, setBusy] = useState(false);
+  const notes = [...(p.leadershipNotes ?? [])].sort((a, b) => b.at.localeCompare(a.at));
+  const save = async () => {
+    if (!remark.trim()) return nothingToSave("Nothing new to save — write a leadership remark first.");
+    if (await run(() => addLeadershipNote(p.id, remark), "Leadership remark saved", setBusy)) setRemark("");
+  };
   return (
     <Panel
       title="7 · Leadership Review"
-      description="Leadership gets a consolidated view of process health, risks, ownership and improvement trends across all processes."
+      description="Leadership gets a consolidated view of process health, risks, ownership and improvement trends across all processes. Save records a leadership remark or decision."
+      busy={busy}
+      canSave={canRemark}
+      noPermission="Leadership remarks are recorded by leadership, department heads or the process reviewer."
+      onSave={() => void save()}
       actions={
         <Button asChild size="sm">
           <Link href="/processes/leadership">
@@ -927,6 +1031,26 @@ function LeadershipPanel({ p, gov, stages }: { p: Process; gov: GovernanceScore;
           </div>
         ))}
       </dl>
+      <div className="mt-5 space-y-3 border-t pt-4">
+        <Field label="Leadership remark / decision">
+          <Textarea rows={3} value={remark} onChange={(e) => setRemark(e.target.value)} disabled={!canRemark} placeholder="e.g. Approved additional approver headcount; revisit SLA next quarter" />
+        </Field>
+        {notes.length ? (
+          <ul className="space-y-2">
+            {notes.map((n) => (
+              <li key={n.id} className="rounded-lg border bg-muted/30 p-2.5 text-sm">
+                <div className="mb-0.5 flex justify-between text-[11px] text-muted-foreground">
+                  <span className="font-medium text-foreground">{n.by}</span>
+                  <span>{formatDate(n.at.slice(0, 10))}</span>
+                </div>
+                <p className="whitespace-pre-wrap text-[13px]">{n.text}</p>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-xs text-muted-foreground">No leadership remarks yet.</p>
+        )}
+      </div>
     </Panel>
   );
 }

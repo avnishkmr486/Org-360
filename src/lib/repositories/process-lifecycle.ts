@@ -186,3 +186,15 @@ export async function addReview(processId: string, input: ReviewInput): Promise<
   }));
 }
 
+
+/* ------------------------------------- 7. Leadership remarks ------------------------------------- */
+
+export async function addLeadershipNote(processId: string, text: string): Promise<void> {
+  await latency(150);
+  const { p, actor } = context(processId);
+  if (!canReviewProcess(p)) throw new RepositoryError("Only leadership, department heads or the process reviewer can add leadership remarks.");
+  const t = text.trim();
+  if (!t) throw new RepositoryError("Write a remark first.");
+  const note = { id: uid("LDN"), text: t, byId: actor.employeeId, by: actor.name, at: nowIso() };
+  mutate(processId, "Leadership Remark", `Leadership remark added.`, (x) => ({ leadershipNotes: [...(x.leadershipNotes ?? []), note] }));
+}

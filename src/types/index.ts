@@ -340,6 +340,15 @@ export interface ProcessReview {
   at: ISODateTime;
 }
 
+/** Stage 7: a leadership remark or decision on the process. */
+export interface LeadershipNote {
+  id: ID;
+  text: string;
+  byId: ID | null;
+  by: string;
+  at: ISODateTime;
+}
+
 export interface Process {
   /** e.g. "PRC-001" */
   id: ID;
@@ -410,6 +419,8 @@ export interface Process {
   executionUpdates?: ProcessExecutionUpdate[];
   risks?: ProcessRisk[];
   reviews?: ProcessReview[];
+  /** Stage 7: remarks / decisions recorded by leadership. */
+  leadershipNotes?: LeadershipNote[];
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }
