@@ -620,7 +620,7 @@ export interface NotificationPreference {
 export interface HubTile {
   id: ID;
   label: string;
-  metric: "processes" | "assignments" | "employees_covered" | "followups_due";
+  metric: "processes" | "assignments" | "employees_covered" | "followups_due" | "reviews_overdue" | "sla_breaches" | "high_risks" | "actions_overdue" | "items_late";
   /** processes: a ProcessStatus; assignments: "active" | "inactive". null = any. */
   status: string | null;
   /** processes only: healthy | at_risk | critical. null = any. */

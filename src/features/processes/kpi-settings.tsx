@@ -121,7 +121,7 @@ export function KpiSettingsDialog({ process: p, open, onOpenChange }: { process:
   );
 }
 
-export function KpiForm({ processId, kpi, onDone }: { processId: string; kpi: ProcessKpi | null; onDone: () => void }) {
+export function KpiForm({ processId, kpi, onDone, allowTarget = true }: { processId: string; kpi: ProcessKpi | null; onDone: () => void; allowTarget?: boolean }) {
   const [name, setName] = useState(kpi?.name ?? "");
   const [type, setType] = useState<KpiType>(kpi?.type ?? "number");
   const [target, setTarget] = useState(kpi?.target ?? "");
@@ -136,8 +136,8 @@ export function KpiForm({ processId, kpi, onDone }: { processId: string; kpi: Pr
         e.preventDefault();
         setSaving(true);
         try {
-          await saveKpi(processId, { id: kpi?.id, name, type, target, unit, description });
-          toast.success(kpi ? "KPI updated" : "KPI added");
+          await saveKpi(processId, { id: kpi?.id, name, type, target: allowTarget ? target : "", unit, description });
+          toast.success(kpi ? "Column updated" : "Column added");
           onDone();
         } catch (err) {
           fail("Could not save the KPI")(err);
@@ -147,8 +147,8 @@ export function KpiForm({ processId, kpi, onDone }: { processId: string; kpi: Pr
       }}
     >
       <DialogHeader>
-        <DialogTitle>{kpi ? "Edit KPI" : "Add KPI"}</DialogTitle>
-        <DialogDescription>Becomes a column that everyone working on the process can fill in.</DialogDescription>
+        <DialogTitle>{kpi ? "Edit column" : "Add column"}</DialogTitle>
+        <DialogDescription>Becomes a column that everyone working on the process can fill in. Give it a target to make it a KPI.</DialogDescription>
       </DialogHeader>
       <F label="Name">
         <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Review score" required autoFocus />
@@ -174,7 +174,9 @@ export function KpiForm({ processId, kpi, onDone }: { processId: string; kpi: Pr
             </SelectContent>
           </Select>
         </F>
-        {type === "yes_no" ? (
+        {!allowTarget ? (
+          <p className="self-end text-[11px] text-muted-foreground">Targets (KPIs that score health) are set by a Super Admin.</p>
+        ) : type === "yes_no" ? (
           <F label="Target">
             <Select value={target || "none"} onValueChange={(v) => setTarget(v === "none" ? "" : v)}>
               <SelectTrigger aria-label="Target">
@@ -208,7 +210,7 @@ export function KpiForm({ processId, kpi, onDone }: { processId: string; kpi: Pr
           Back
         </Button>
         <Button type="submit" disabled={saving}>
-          {saving ? <Loader2 className="animate-spin" /> : null} {kpi ? "Save KPI" : "Add KPI"}
+          {saving ? <Loader2 className="animate-spin" /> : null} {kpi ? "Save column" : "Add column"}
         </Button>
       </DialogFooter>
     </form>

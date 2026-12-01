@@ -10,7 +10,7 @@ import { uid } from "@/lib/utils/random";
 import { auditEntry, currentActor, getDb, latency, nowIso, replaceById, RepositoryError, write } from "./core";
 
 const NO_ACCESS = "You don't have permission to do this on this process.";
-const NO_KPI_ACCESS = "Only a Super Admin can add, change or remove KPIs.";
+const NO_KPI_ACCESS = "Only a Super Admin can add, change or remove KPIs with a target. Process managers can add plain columns.";
 
 function context(processId: string) {
   const db = getDb();
@@ -43,8 +43,10 @@ export async function setItemLabel(processId: string, label: string): Promise<vo
 
 export async function saveKpi(processId: string, input: KpiInput): Promise<void> {
   await latency(200);
-  const { p } = context(processId);
-  if (!can(currentActor().role, "processes.configure_kpis")) throw new RepositoryError(NO_KPI_ACCESS);
+  const { p, actor, access } = context(processId);
+  const existing = input.id ? (p.kpis ?? []).find((k) => k.id === input.id) : undefined;
+  // Super Admins define KPIs (columns with a target). Whoever manages the process may add plain columns freely.
+  if (!can(actor.role, "processes.configure_kpis") && !(access.manage && !input.target.trim() && !existing?.target)) throw new RepositoryError(NO_KPI_ACCESS);
   const name = input.name.trim();
   if (!name) throw new RepositoryError("Give the KPI a name.");
   const kpis = p.kpis ?? [];
@@ -56,9 +58,9 @@ export async function saveKpi(processId: string, input: KpiInput): Promise<void>
 
 export async function removeKpi(processId: string, kpiId: string): Promise<void> {
   await latency(200);
-  const { p } = context(processId);
-  if (!can(currentActor().role, "processes.configure_kpis")) throw new RepositoryError(NO_KPI_ACCESS);
+  const { p, actor, access } = context(processId);
   const kpi = (p.kpis ?? []).find((k) => k.id === kpiId);
+  if (!can(actor.role, "processes.configure_kpis") && !(access.manage && kpi && !kpi.target)) throw new RepositoryError(NO_KPI_ACCESS);
   if (!kpi) return;
   mutate(processId, "KPI Removed", `KPI "${kpi.name}" removed.`, (x) => ({
     kpis: (x.kpis ?? []).filter((k) => k.id !== kpiId),

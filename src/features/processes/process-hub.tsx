@@ -1,26 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
-  AlarmClock,
   Copy,
   Eye,
   GitBranchPlus,
-  HeartPulse,
   History,
-  Layers,
   ListChecks,
   MoreHorizontal,
   Pencil,
   Plus,
   Power,
+  Save,
   Send,
-  ShieldAlert,
-  ShieldCheck,
-  Users,
   Workflow,
 } from "lucide-react";
 import type { Assignment, AssignmentLevel, Process, ProcessStatus } from "@/types";
@@ -31,9 +26,8 @@ import { FilterSelect, ResetFiltersButton, SearchInput } from "@/components/comm
 import { ProcessStatusBadge, RecordStatusBadge, ToneBadge } from "@/components/common/badges";
 import { PersonCell, UserAvatar } from "@/components/common/user-avatar";
 import { ExportMenu } from "@/components/common/export-menu";
-import { KpiCard } from "@/components/common/kpi-card";
 import { useHubKpis } from "./hub-kpis";
-import { tileIcon } from "./hub-tiles";
+import { METRIC_ANOMALY, tileIcon } from "./hub-tiles";
 import { ConfirmDialog } from "@/components/common/confirm-dialog";
 import { EmptyState } from "@/components/common/states";
 import { Button } from "@/components/ui/button";
@@ -51,7 +45,12 @@ import { exportToPdf } from "@/lib/export/pdf";
 import { addDaysISO, formatDate, formatDateTime, formatRelative } from "@/lib/utils/dates";
 import { NewAssignmentSheet } from "@/features/assignments/assignment-form";
 import { assignmentEmployees, describeAssignmentTarget } from "./helpers";
-import { ProcessQuickCreate } from "./process-quick-create";
+import { ProcessCreateWizard } from "./process-create-wizard";
+import { ProcessHealthHero } from "./process-health-hero";
+import { DashboardTile } from "@/components/dashboard/dashboard-tile";
+import { ANOMALY_META, processSignals, type AnomalyKey, type ProcessSignals } from "@/lib/calculations/process-anomalies";
+import { GOV_HEALTH_META, type GovHealth } from "@/lib/calculations/process-governance";
+import { cn } from "@/lib/utils";
 import { HEALTH_RANK, HealthBadge } from "./health-badge";
 
 interface ProcessRow {
@@ -59,6 +58,7 @@ interface ProcessRow {
   health: HealthResult;
   assignments: number;
   employees: number;
+  sig: ProcessSignals;
 }
 
 interface AssignmentRow {
@@ -68,7 +68,9 @@ interface AssignmentRow {
   processName: string;
 }
 
-const KEYS = ["tab", "q", "status", "health", "owner", "department", "process", "level", "astatus", "new"] as const;
+const KEYS = ["tab", "q", "status", "health", "gov", "anomaly", "owner", "department", "process", "level", "astatus", "new"] as const;
+/** Grid filters that "Save view" remembers per user. */
+const VIEW_KEYS = ["q", "status", "health", "gov", "anomaly", "owner", "department"] as const;
 
 /**
  * Process Management — processes and their assignments in one place.
@@ -79,8 +81,8 @@ export function ProcessHub() {
   const L = useLookups();
   const today = useToday();
   const router = useRouter();
-  const { can, role, employee, scope, unrestricted } = useCurrentUser();
-  const { values: v, set, clear } = useUrlFilters(KEYS);
+  const { can, role, employee, scope, unrestricted, user } = useCurrentUser();
+  const { values: v, set } = useUrlFilters(KEYS);
   const [confirmProcess, setConfirmProcess] = useState<Process | null>(null);
   const [confirmAssignment, setConfirmAssignment] = useState<Assignment | null>(null);
   const [creating, setCreating] = useState(false);
@@ -125,21 +127,24 @@ export function ProcessHub() {
     const visible = isEmployee ? new Set(db.tasks.filter((t) => t.employeeId === employee?.id).map((t) => t.processId)) : null;
     return db.processes
       .filter((p) => !visible || visible.has(p.id))
-      .map((p) => ({ process: p, health: health.get(p.id)!, assignments: coverage.get(p.id)?.assignments ?? 0, employees: coverage.get(p.id)?.employees.size ?? 0 }));
+      .map((p) => ({ process: p, health: health.get(p.id)!, assignments: coverage.get(p.id)?.assignments ?? 0, employees: coverage.get(p.id)?.employees.size ?? 0, sig: processSignals(p, db.tasks, today) }));
   }, [db.processes, db.tasks, today, isEmployee, employee, coverage]);
 
   const q = v.q.trim().toLowerCase();
   const processes = useMemo(
     () =>
-      processesAll.filter(({ process: p, health }) => {
+      processesAll.filter((r) => {
+        const { process: p, health } = r;
         if (q && !`${p.id} ${p.name} ${p.description} ${p.tags.join(" ")} ${L.empName(p.ownerId)}`.toLowerCase().includes(q)) return false;
         if (v.status && p.status !== v.status) return false;
         if (v.health && health.health !== v.health) return false;
+        if (v.gov && r.sig.gov.health !== v.gov) return false;
+        if (v.anomaly && !r.sig.anomalies.includes(v.anomaly as AnomalyKey)) return false;
         if (v.owner && p.ownerId !== v.owner) return false;
         if (v.department && !p.scope.departmentIds.includes(v.department) && p.departmentId !== v.department) return false;
         return true;
       }),
-    [processesAll, q, v.status, v.health, v.owner, v.department, L],
+    [processesAll, q, v.status, v.health, v.gov, v.anomaly, v.owner, v.department, L],
   );
   const assignments = useMemo(
     () =>
@@ -154,9 +159,7 @@ export function ProcessHub() {
   );
   const history = useMemo(() => db.auditLogs.filter((l) => l.module === "Assignments").sort((a, b) => (a.timestamp < b.timestamp ? 1 : -1)), [db.auditLogs]);
 
-  const count = (h: ProcessHealth) => processesAll.filter((r) => r.health.health === h).length;
   const followUpsDue = processesAll.filter(({ process: p }) => p.status === "active" && p.followUpDate !== null && p.followUpDate <= addDaysISO(today, 7)).length;
-  const activeAssignments = assignmentsAll.filter((r) => r.a.status === "active").length;
   const covered = useMemo(() => {
     const s = new Set<string>();
     coverage.forEach((c) => c.employees.forEach((e) => s.add(e)));
@@ -165,7 +168,7 @@ export function ProcessHub() {
   const owners = [...new Set(processesAll.map((r) => r.process.ownerId))];
 
   const filterCount =
-    tab === "processes" ? [v.status, v.health, v.owner, v.department].filter(Boolean).length + (v.q ? 1 : 0) : tab === "assignments" ? [v.process, v.level, v.astatus].filter(Boolean).length + (v.q ? 1 : 0) : 0;
+    tab === "processes" ? [v.status, v.health, v.gov, v.anomaly, v.owner, v.department].filter(Boolean).length + (v.q ? 1 : 0) : tab === "assignments" ? [v.process, v.level, v.astatus].filter(Boolean).length + (v.q ? 1 : 0) : 0;
 
   const onClone = async (p: Process) => {
     try {
@@ -194,6 +197,39 @@ export function ProcessHub() {
         </div>
       ),
       sortValue: (r) => r.process.name,
+    },
+    {
+      id: "score",
+      header: "Health score",
+      align: "right",
+      cell: (r) => {
+        const m = GOV_HEALTH_META[r.sig.gov.health];
+        return (
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap" title={m.label}>
+            <span className="size-2 rounded-full" style={{ background: m.color }} />
+            <b className="tabular-nums">{r.sig.gov.score ?? "—"}</b>
+          </span>
+        );
+      },
+      sortValue: (r) => r.sig.gov.score ?? -1,
+    },
+    { id: "stage", header: "Lifecycle stage", cell: (r) => <span className="whitespace-nowrap text-sm">{r.sig.stage.title}</span>, sortValue: (r) => r.sig.stage.title },
+    {
+      id: "flags",
+      header: "Anomalies",
+      cell: (r) =>
+        r.sig.anomalies.length ? (
+          <div className="flex max-w-[260px] flex-wrap gap-1">
+            {r.sig.anomalies.map((a) => (
+              <span key={a} className="whitespace-nowrap rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700 dark:bg-danger-soft dark:text-danger">
+                {ANOMALY_META[a].short}
+              </span>
+            ))}
+          </div>
+        ) : (
+          <span className="text-xs text-emerald-600">None</span>
+        ),
+      sortValue: (r) => r.sig.anomalies.length,
     },
     { id: "owner", header: "Owner", cell: (r) => <PersonCell name={L.empName(r.process.ownerId)} sub={L.deptName(L.employees.get(r.process.ownerId)?.departmentId)} size="xs" />, sortValue: (r) => L.empName(r.process.ownerId) },
     { id: "freq", header: "Frequency", cell: (r) => <span className="whitespace-nowrap text-sm">{FREQUENCY_LABELS[r.process.frequency]}</span>, sortValue: (r) => r.process.frequency },
@@ -341,6 +377,9 @@ export function ProcessHub() {
     { header: "Employees Covered", value: (r: ProcessRow) => r.employees },
     { header: "Start Date", value: (r: ProcessRow) => r.process.effectiveDate, width: 14 },
     { header: "Health", value: (r: ProcessRow) => HEALTH_META[r.health.health].label },
+    { header: "Health Score", value: (r: ProcessRow) => r.sig.gov.score ?? "N/A" },
+    { header: "Lifecycle Stage", value: (r: ProcessRow) => r.sig.stage.title, width: 22 },
+    { header: "Anomalies", value: (r: ProcessRow) => r.sig.anomalies.map((a) => ANOMALY_META[a].short).join(", ") || "None", width: 34 },
     { header: "Compliance % (90d)", value: (r: ProcessRow) => (r.health.compliance === null ? "N/A" : r.health.compliance) },
     { header: "Status", value: (r: ProcessRow) => PROCESS_STATUS_META[r.process.status].label },
   ];
@@ -370,47 +409,70 @@ export function ProcessHub() {
       />
     ) : null;
 
+  const clearGrid = () => set({ q: null, status: null, health: null, gov: null, anomaly: null, owner: null, department: null });
+
+  /* -------------------------- saved view (per user, this browser) -------------------------- */
+  const viewKey = `org360:process-view:${user.id}`;
+  useEffect(() => {
+    if (VIEW_KEYS.some((k) => v[k])) return;
+    try {
+      const raw = window.localStorage.getItem(viewKey);
+      if (raw) set(JSON.parse(raw) as Record<string, string>);
+    } catch {
+      /* no saved view */
+    }
+    // Only when the screen opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewKey]);
+  const saveView = () => {
+    const view = Object.fromEntries(VIEW_KEYS.filter((k) => v[k]).map((k) => [k, v[k]]));
+    try {
+      if (Object.keys(view).length) window.localStorage.setItem(viewKey, JSON.stringify(view));
+      else window.localStorage.removeItem(viewKey);
+      toast.success(Object.keys(view).length ? "View saved" : "Saved view cleared", { description: Object.keys(view).length ? "These filters open by default next time." : "Process Management opens unfiltered." });
+    } catch {
+      toast.error("Could not save the view in this browser.");
+    }
+  };
+
+  /* ---------------------------------- KPI tiles ---------------------------------- */
   const { tiles: kpiTiles, controls: kpiControls } = useHubKpis(isEmployee);
-  const renderTile = (t: HubTile) => {
-    const Icon = tileIcon(t);
+  const tileProps = (t: HubTile): Omit<Parameters<typeof DashboardTile>[0], "icon" | "label" | "tone"> => {
+    const anomalyKey = METRIC_ANOMALY[t.metric];
+    if (anomalyKey) {
+      const n = processesAll.filter((r) => r.sig.anomalies.includes(anomalyKey)).length;
+      return { value: n, hint: ANOMALY_META[anomalyKey].label, onClick: () => set({ tab: null, anomaly: v.anomaly === anomalyKey ? null : anomalyKey }) };
+    }
     if (t.metric === "assignments") {
       const rows = assignmentsAll.filter((r) => !t.status || r.a.status === t.status);
-      return <KpiCard key={t.id} label={t.label} value={rows.length} icon={Icon} tone={t.tone} hint={`of ${assignmentsAll.length} total`} onClick={() => set({ tab: "assignments", astatus: t.status })} />;
+      return { value: rows.length, hint: `of ${assignmentsAll.length} total`, onClick: () => set({ tab: "assignments", astatus: t.status }) };
     }
-    if (t.metric === "employees_covered") return <KpiCard key={t.id} label={t.label} value={covered} icon={Icon} tone={t.tone} hint="by active assignments" />;
-    if (t.metric === "followups_due") return <KpiCard key={t.id} label={t.label} value={followUpsDue} icon={Icon} tone={t.tone} hint="overdue or within 7 days" />;
+    if (t.metric === "employees_covered") return { value: covered, hint: "by active assignments" };
+    if (t.metric === "followups_due") return { value: followUpsDue, hint: "overdue or within 7 days" };
     const rows = processesAll.filter((r) => (!t.status || r.process.status === t.status) && (!t.health || r.health.health === t.health));
     const hint = t.health ? ({ healthy: "meeting target", at_risk: "slightly below target", critical: "needs intervention" }[t.health] ?? "") : t.status ? "" : `${processesAll.filter((r) => r.process.status === "active").length} active`;
-    return (
-      <KpiCard
-        key={t.id}
-        label={t.label}
-        value={rows.length}
-        icon={Icon}
-        tone={t.tone}
-        hint={hint}
-        onClick={() => (t.status || t.health ? set({ tab: "processes", status: t.status, health: t.health }) : clear())}
-      />
-    );
+    return { value: rows.length, hint, onClick: () => (t.status || t.health ? set({ tab: null, status: t.status, health: t.health }) : clearGrid()) };
   };
 
   return (
-    <div className="grid-page">
+    <div className="dashboard-canvas flex flex-col gap-4">
       <PageHeader
+        className="mb-0"
         breadcrumbs={[{ label: "Process Management" }]}
         title="Process Management"
-        description={
-          isEmployee
-            ? "Processes assigned to you. Open one to see its steps, owners and timeline."
-            : "Create and manage processes, assign them to departments, teams, bands or people, and track health, coverage and history — all in one place."
-        }
+        description={isEmployee ? "Processes assigned to you. Open one to see its details." : "Every process, its health and the anomalies that need attention — open a process to work on it."}
         actions={
           <>
             {kpiControls}
+            {tab === "processes" ? (
+              <Button variant="outline" size="sm" onClick={saveView} title="Remember the current filters as your default view">
+                <Save /> Save view
+              </Button>
+            ) : null}
             {exportMenu}
             {canManage ? (
               <Button size="sm" onClick={() => setCreating(true)}>
-                <Plus /> Create Process
+                <Plus /> Add New Process
               </Button>
             ) : null}
           </>
@@ -420,10 +482,12 @@ export function ProcessHub() {
             <>
               <SearchInput value={v.q} onChange={(x) => set({ q: x })} placeholder="Search name, ID, owner, tag…" />
               <FilterSelect label="Status" value={v.status} onChange={(x) => set({ status: x })} options={(Object.keys(PROCESS_STATUS_META) as ProcessStatus[]).map((s) => ({ value: s, label: PROCESS_STATUS_META[s].label }))} />
-              <FilterSelect label="Health" value={v.health} onChange={(x) => set({ health: x })} options={(Object.keys(HEALTH_META) as ProcessHealth[]).map((h) => ({ value: h, label: HEALTH_META[h].label }))} />
+              <FilterSelect label="Health score" value={v.gov} onChange={(x) => set({ gov: x })} options={(Object.keys(GOV_HEALTH_META) as GovHealth[]).map((h) => ({ value: h, label: GOV_HEALTH_META[h].label }))} />
+              <FilterSelect label="Anomaly" value={v.anomaly} onChange={(x) => set({ anomaly: x })} options={(Object.keys(ANOMALY_META) as AnomalyKey[]).map((a) => ({ value: a, label: ANOMALY_META[a].label }))} />
+              <FilterSelect label="Compliance" value={v.health} onChange={(x) => set({ health: x })} options={(Object.keys(HEALTH_META) as ProcessHealth[]).map((h) => ({ value: h, label: HEALTH_META[h].label }))} />
               <FilterSelect label="Owner" value={v.owner} onChange={(x) => set({ owner: x })} options={owners.map((id) => ({ value: id, label: L.empName(id) }))} />
               <FilterSelect label="Applied to" value={v.department} onChange={(x) => set({ department: x })} options={db.departments.map((d) => ({ value: d.id, label: d.name }))} />
-              <ResetFiltersButton count={filterCount} onClick={() => set({ q: null, status: null, health: null, owner: null, department: null })} />
+              <ResetFiltersButton count={filterCount} onClick={clearGrid} />
             </>
           ) : (
             <>
@@ -437,9 +501,22 @@ export function ProcessHub() {
         }
       />
 
-      <div className="kpi-strip">{kpiTiles.map((t) => renderTile(t))}</div>
+      {/* 1 · Hero: overall health score and anomalies (~10% of the screen) */}
+      <ProcessHealthHero signals={processesAll.map((r) => r.sig)} anomaly={v.anomaly} onAnomaly={(k) => set({ tab: null, anomaly: k })} onHealth={(h) => set({ tab: null, gov: v.gov === h ? null : h })} />
 
-      <Tabs value={tab} onValueChange={(t) => set({ tab: t === "processes" ? null : t })} className="data-grid-host">
+      {/* 2 · KPI tiles: the user's own choice, max 8 in one row (~20%) */}
+      {kpiTiles.length ? (
+        <section aria-label="Process KPIs" className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-[repeat(var(--n),minmax(0,1fr))]" style={{ "--n": kpiTiles.length } as React.CSSProperties}>
+          {kpiTiles.map((t) => (
+            <DashboardTile key={t.id} label={t.label} icon={tileIcon(t)} tone={t.tone} compact {...tileProps(t)} />
+          ))}
+        </section>
+      ) : (
+        <p className="rounded-xl border border-dashed bg-white/60 px-4 py-3 text-sm text-muted-foreground dark:bg-card">No KPI tiles chosen. Use “Customize KPIs” to pick up to 8.</p>
+      )}
+
+      {/* 3 · Detail grid (~70% of the screen) */}
+      <Tabs value={tab} onValueChange={(t) => set({ tab: t === "processes" ? null : t })} className="flex h-[70vh] min-h-[460px] flex-col">
         {!isEmployee ? (
           <TabsList>
             <TabsTrigger value="processes">
@@ -453,19 +530,30 @@ export function ProcessHub() {
             </TabsTrigger>
           </TabsList>
         ) : null}
-        <TabsContent value="processes" className="data-grid-host mt-4 data-[state=inactive]:hidden">
+        <TabsContent value="processes" className={cn("data-grid-host mt-3 min-h-0 flex-1 data-[state=inactive]:hidden")}>
           <DataTable
+            className="min-h-0 flex-1"
             columns={withCustomColumns(processColumns, customProcess)}
             rows={processes}
             getRowId={(r) => r.process.id}
             onRowClick={(r) => router.push(`/processes/${r.process.id}`)}
-            initialSort={{ id: "health", dir: "asc" }}
+            initialSort={{ id: "score", dir: "asc" }}
             empty={
               <EmptyState
                 icon={<Workflow className="size-5" />}
-                title="No processes match"
-                description="Try a different search or clear filters."
-                action={filterCount ? <Button variant="outline" size="sm" onClick={() => set({ q: null, status: null, health: null, owner: null, department: null })}>Clear filters</Button> : undefined}
+                title={processesAll.length ? "No processes match" : "No processes yet"}
+                description={processesAll.length ? "Try a different search or clear filters." : "Add your first process to start tracking it."}
+                action={
+                  filterCount ? (
+                    <Button variant="outline" size="sm" onClick={clearGrid}>
+                      Clear filters
+                    </Button>
+                  ) : canManage ? (
+                    <Button size="sm" onClick={() => setCreating(true)}>
+                      <Plus /> Add New Process
+                    </Button>
+                  ) : undefined
+                }
               />
             }
           />
@@ -507,7 +595,7 @@ export function ProcessHub() {
         </TabsContent>
       </Tabs>
 
-      <ProcessQuickCreate open={creating && canManage} onOpenChange={setCreating} />
+      <ProcessCreateWizard open={creating && canManage} onOpenChange={setCreating} onCreated={() => { clearGrid(); }} />
       <NewAssignmentSheet open={v.new === "1" && canAssign} onOpenChange={(o) => set({ new: o ? "1" : null, process: o ? v.process : null })} initialProcessId={v.process || undefined} />
 
       <ConfirmDialog

@@ -1,21 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, Loader2, Pencil, Plus, RotateCcw, Settings2, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Loader2, Pencil, Plus, RotateCcw, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { GridColumn, HubTile } from "@/types";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ColumnArranger, useColumnOrder } from "@/components/tables/column-arranger";
+import { useColumnOrder } from "@/components/tables/column-arranger";
 import { useCurrentUser, useDatabase } from "@/hooks/use-data";
 import { moveGridColumn, removeGridColumn, saveHubTiles } from "@/lib/repositories";
 import { GridColumnForm } from "@/features/settings/grid-column-form";
 import { KPI_TYPES } from "./kpi-settings";
 import { uid } from "@/lib/utils/random";
-import { DEFAULT_HUB_TILES, MANAGER_METRICS, METRIC_LABELS } from "./hub-tiles";
+import { DEFAULT_HUB_TILES, LIBRARY_TILES, MANAGER_METRICS, MAX_TILES, METRIC_LABELS } from "./hub-tiles";
 
 const TONES: HubTile["tone"][] = ["info", "success", "warning", "danger", "teal", "neutral"];
 const HEALTHS = [
@@ -44,23 +46,103 @@ export function useHubKpis(isEmployee: boolean) {
   const db = useDatabase();
   const { user, can } = useCurrentUser();
   const all = db.settings.hubTiles ?? DEFAULT_HUB_TILES;
-  const visible = useMemo(() => all.filter((t) => !isEmployee || !MANAGER_METRICS.includes(t.metric)), [all, isEmployee]);
-  const { ordered, ...arrange } = useColumnOrder(`org360:hubtiles:${user.id}`, visible);
+  // Everything this user may pick from: the configured tiles plus the anomaly library (when not configured already).
+  const available = useMemo(() => {
+    const configured = all.filter((t) => !isEmployee || !MANAGER_METRICS.includes(t.metric));
+    const have = new Set(configured.map((t) => t.metric));
+    return [...configured, ...LIBRARY_TILES.filter((t) => !have.has(t.metric))];
+  }, [all, isEmployee]);
+  const { ordered, move, reset } = useColumnOrder(`org360:hubtiles:${user.id}`, available);
+  const pickKey = `org360:hubtiles-pick:${user.id}`;
+  const [picked, setPicked] = useState<string[] | null>(null);
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(pickKey);
+      setPicked(raw ? (JSON.parse(raw) as string[]) : null);
+    } catch {
+      setPicked(null);
+    }
+  }, [pickKey]);
+  const persistPick = (ids: string[] | null) => {
+    setPicked(ids);
+    try {
+      if (ids) window.localStorage.setItem(pickKey, JSON.stringify(ids));
+      else window.localStorage.removeItem(pickKey);
+    } catch {
+      /* personal view only */
+    }
+  };
+  // Default view: the first configured tiles, up to the limit.
+  const chosen = useMemo(() => new Set(picked ?? ordered.filter((t) => !t.id.startsWith("LIB-")).slice(0, MAX_TILES).map((t) => t.id)), [picked, ordered]);
+  const tiles = useMemo(() => ordered.filter((t) => chosen.has(t.id)).slice(0, MAX_TILES), [ordered, chosen]);
   const [managing, setManaging] = useState(false);
   const canConfigure = can("processes.configure_kpis");
 
   const controls = (
     <>
-      <ColumnArranger columns={ordered} labels={Object.fromEntries(visible.map((t) => [t.id, t.label]))} noun="KPIs" {...arrange} />
+      <KpiPicker
+        tiles={ordered}
+        chosen={chosen}
+        onToggle={(id, on) => persistPick(on ? [...chosen, id] : [...chosen].filter((x) => x !== id))}
+        move={move}
+        onReset={() => {
+          reset();
+          persistPick(null);
+        }}
+      />
       {canConfigure ? (
-        <Button variant="outline" size="icon-sm" aria-label="Manage KPIs" title="Add or change KPIs" onClick={() => setManaging(true)}>
+        <Button variant="outline" size="icon-sm" aria-label="Manage KPIs" title="Add or change KPIs (Super Admin)" onClick={() => setManaging(true)}>
           <Settings2 />
         </Button>
       ) : null}
       {canConfigure ? <ManageDialog open={managing} onOpenChange={setManaging} tiles={all} /> : null}
     </>
   );
-  return { tiles: ordered, controls };
+  return { tiles, controls };
+}
+
+/** Personal choice of up to 8 KPI tiles, in the user's order. Saved in this browser only. */
+function KpiPicker({ tiles, chosen, onToggle, move, onReset }: { tiles: HubTile[]; chosen: Set<string>; onToggle: (id: string, on: boolean) => void; move: (id: string, d: -1 | 1) => void; onReset: () => void }) {
+  const full = tiles.filter((t) => chosen.has(t.id)).length >= MAX_TILES;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="outline" size="sm" title="Choose the KPI tiles you want to see">
+          <SlidersHorizontal /> Customize KPIs
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-80 p-2">
+        <div className="flex items-center justify-between px-2 pb-1.5 pt-1">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            My KPIs · {Math.min(MAX_TILES, tiles.filter((t) => chosen.has(t.id)).length)}/{MAX_TILES}
+          </span>
+          <Button variant="ghost" size="xs" onClick={onReset}>
+            <RotateCcw /> Reset
+          </Button>
+        </div>
+        <ul className="max-h-80 space-y-0.5 overflow-y-auto">
+          {tiles.map((t, i) => {
+            const on = chosen.has(t.id);
+            return (
+              <li key={t.id} className="flex items-center gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted">
+                <Checkbox checked={on} disabled={!on && full} onCheckedChange={(v) => onToggle(t.id, v === true)} aria-label={`Show ${t.label}`} />
+                <span className="min-w-0 flex-1 truncate" title={describeTile(t)}>
+                  {t.label}
+                </span>
+                <Button variant="ghost" size="icon-xs" aria-label={`Move ${t.label} up`} disabled={i === 0} onClick={() => move(t.id, -1)}>
+                  <ArrowUp />
+                </Button>
+                <Button variant="ghost" size="icon-xs" aria-label={`Move ${t.label} down`} disabled={i === tiles.length - 1} onClick={() => move(t.id, 1)}>
+                  <ArrowDown />
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+        <p className="px-2 pt-2 text-[11px] text-muted-foreground">Up to {MAX_TILES} tiles in one row. This is your personal view; a Super Admin defines the KPIs everyone can pick from.</p>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 /** One line saying what a tile counts. */

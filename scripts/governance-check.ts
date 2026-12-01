@@ -6,6 +6,7 @@ import * as repo from "@/lib/repositories";
 import { canAccessPath } from "@/lib/navigation";
 import { currentStage, governanceScore, healthFromScore, kpiMet, lifecycle } from "@/lib/calculations/process-governance";
 import { addDaysISO } from "@/lib/utils/dates";
+import { processSignals } from "@/lib/calculations/process-anomalies";
 
 let passed = 0;
 async function test(name: string, fn: () => void | Promise<void>) {
@@ -126,6 +127,33 @@ async function main() {
       await assert.rejects(repo.addLeadershipNote(p0.id, "x"));
       setUiState({ currentUserId: "USR-01" });
     }
+  });
+
+  await test("process managers add plain columns; KPI targets stay Super Admin only", async () => {
+    const p0 = getDb().processes.find((x) => x.status === "active")!;
+    const owner = getDb().users.find((u) => u.employeeId === p0.ownerId && u.role !== "super_admin");
+    if (!owner) return;
+    setUiState({ currentUserId: owner.id });
+    await repo.saveKpi(p0.id, { name: "Figma link", type: "text", target: "", unit: "", description: "" });
+    await assert.rejects(repo.saveKpi(p0.id, { name: "Score", type: "number", target: "8", unit: "", description: "" }), /Super Admin/);
+    const col = getDb().processes.find((x) => x.id === p0.id)!.kpis!.find((k) => k.name === "Figma link")!;
+    await repo.removeKpi(p0.id, col.id);
+    assert.ok(!getDb().processes.find((x) => x.id === p0.id)!.kpis!.some((k) => k.id === col.id));
+    setUiState({ currentUserId: "USR-01" });
+  });
+
+  await test("anomaly flags: late rows, overdue actions, overdue review", async () => {
+    setUiState({ currentUserId: "USR-01" });
+    const p0 = getDb().processes.find((x) => x.status === "active")!;
+    await repo.saveItem(p0.id, { title: "Late one", section: "", details: "", ownerId: null, eta: addDaysISO(TODAY, -3), status: "in_progress", values: {} });
+    await repo.saveAction(p0.id, { title: "Old action", notes: "", ownerId: null, eta: addDaysISO(TODAY, -2), status: "open" });
+    const p = getDb().processes.find((x) => x.id === p0.id)!;
+    const s = processSignals({ ...p, reviews: [] , effectiveDate: addDaysISO(TODAY, -60) }, getDb().tasks, TODAY);
+    assert.ok(s.anomalies.includes("items_late"));
+    assert.ok(s.anomalies.includes("actions_overdue"));
+    assert.ok(s.anomalies.includes("review_overdue"));
+    const fresh = processSignals({ ...p, items: [], actions: [], reviews: [], effectiveDate: TODAY, status: "active" }, [], TODAY);
+    assert.ok(!fresh.anomalies.includes("review_overdue") && !fresh.anomalies.includes("items_late"));
   });
 
   await test("Leadership Review is open to leadership roles only", () => {
